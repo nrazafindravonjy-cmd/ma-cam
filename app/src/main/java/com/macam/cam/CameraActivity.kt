@@ -24,6 +24,7 @@ import com.macam.R
 import com.macam.diag.DiagnosticActivity
 import com.macam.photo.PhotoController
 import com.macam.photo.PhotoMode
+import com.macam.photo.PhotoEngine
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -237,6 +238,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             photo!!.onFirstFrame = ::recordStartup
             photo!!.authenticate = prefs.getBoolean("authenticate", false) && com.macam.Pro.isPro
             photo!!.style = if (prefs.getBoolean("styleOn", true)) loadStyle() else null
+            photo!!.engine = runCatching { PhotoEngine.valueOf(prefs.getString("engine", "VENDOR")!!) }.getOrDefault(PhotoEngine.VENDOR)
             photo!!.onProgress = { f -> runOnUiThread { progress = f; styleShutter() } }
             photo!!.start(m = mode)
             showOverlay(null)
@@ -356,6 +358,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var aidsHeader: TextView
     private lateinit var hdrBtn: Button
     private lateinit var authBtn: Button
+    private lateinit var engineBtn: Button
     private lateinit var styleBtn: Button
     private lateinit var clapBtn: Button
     private lateinit var stabBar: View
@@ -439,6 +442,15 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             tooltipText = "Mon style (appui long : importer des retouches Lightroom .xmp)"
             setOnLongClickListener { com.macam.Pro.gate(this@CameraActivity, "Style personnel") { importStyle() }; true }
         }
+        // Traitement : fabricant (qualité d'origine, par défaut) → Ma Cam (multi-images, RAW) → téléphone (JPEG).
+        engineBtn = chip("Traitement", R.drawable.ic_photo) {
+            val p = photo ?: return@chip
+            if (p.busy) return@chip
+            val next = when (p.engine) { PhotoEngine.VENDOR -> PhotoEngine.MACAM; PhotoEngine.MACAM -> PhotoEngine.DEVICE; PhotoEngine.DEVICE -> PhotoEngine.VENDOR }
+            p.engine = next
+            prefs.edit().putString("engine", next.name).apply()
+            p.start(p.lens, p.mode, false); photoRefresh()
+        }
         authBtn = chip("Authentifier", R.drawable.ic_shield) {
             com.macam.Pro.gate(this, "Authenticité") {
                 val on = !prefs.getBoolean("authenticate", false)
@@ -450,7 +462,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         }
         photoRow = row().apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            addView(dngBtn); addView(authBtn); addView(styleBtn)
+            addView(engineBtn); addView(dngBtn); addView(authBtn); addView(styleBtn)
         }
         val tabIcons = mapOf(Tab.PHOTO to R.drawable.ic_photo, Tab.NIGHT to R.drawable.ic_night,
             Tab.PORTRAIT to R.drawable.ic_portrait, Tab.VIDEO to R.drawable.ic_video)
@@ -902,7 +914,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             lensRow.addView(lensChip(zoomLabel(l, main)) { if (!p.busy) { p.start(l, p.mode, false); photoRefresh() } }
                 .apply { selected(l == p.lens && !p.superRes) })
             // Zoom 2× haute définition : même forme que les autres zooms (similarité).
-            if (l == main && p.mode == PhotoMode.PHOTO && p.profile.srScale > 0)
+            if (l == main && p.mode == PhotoMode.PHOTO && p.profile.srScale > 0 && p.effectiveEngine == PhotoEngine.MACAM)
                 lensRow.addView(lensChip("2x") { if (!p.busy) { p.start(main, p.mode, true); photoRefresh() } }
                     .apply { selected(p.superRes); tooltipText = "Zoom 2× haute définition (multi-images)" })
         }
@@ -972,7 +984,14 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         gearBtn.selected(settingsOpen)
         styleShutter()
         photo?.let { p ->
-            dngBtn.selected(p.saveDng); dngBtn.isEnabled = p.mode != PhotoMode.PORTRAIT
+            val ours = p.effectiveEngine == PhotoEngine.MACAM
+            dngBtn.selected(p.saveDng && ours); dngBtn.isEnabled = ours
+            styleBtn.isEnabled = ours
+            engineBtn.text = when (p.engine) {
+                PhotoEngine.VENDOR -> "Traitement ${android.os.Build.MANUFACTURER.replaceFirstChar { it.uppercase() }}"
+                PhotoEngine.MACAM -> "Traitement Ma Cam"; PhotoEngine.DEVICE -> "Traitement téléphone"
+            }
+            engineBtn.selected(false); engineBtn.isEnabled = p.mode != PhotoMode.PORTRAIT
             authBtn.selected(p.authenticate)
             styleBtn.selected(p.style != null)
             recordBtn.isEnabled = !p.busy

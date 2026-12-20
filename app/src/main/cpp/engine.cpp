@@ -534,7 +534,7 @@ void render(std::vector<float>& rgb, int W, int H, const RenderParams& p, uint8_
     for (float v : base.d) sum += v;
     float anchor = (float)(sum / base.d.size());
     // Ramène en partie la scène vers un gris moyen (exposition automatique douce).
-    float target = p.linearInput ? 0.4f * anchor + 0.6f * std::log2(0.18f) : anchor;
+    float target = p.linearInput ? 0.8f * anchor + 0.2f * std::log2(0.18f) : anchor; // léger rappel seulement
     parallelFor(H, [&](int y) {
         for (int x = 0; x < W; x++) {
             float b = base.bilinear((x + 0.5f) / 8 - 0.5f, (y + 0.5f) / 8 - 0.5f);

@@ -37,6 +37,14 @@ import kotlin.math.sqrt
 enum class PhotoMode { PHOTO, NIGHT, PORTRAIT }
 
 /**
+ * Qui traite la photo.
+ * VENDOR : traitement du fabricant (extensions Camera2 AUTOMATIC / NIGHT / BOKEH) — qualité de l'appli d'origine.
+ * DEVICE : JPEG haute qualité du processeur d'image du téléphone.
+ * MACAM  : moteur multi-images de Ma Cam (RAW, HDR+, zoom SR, fusion d'objectifs, DNG, style).
+ */
+enum class PhotoEngine { VENDOR, DEVICE, MACAM }
+
+/**
  * Appareil photo multi-images : HDR+ (PHOTO), Nuit/Astro (NIGHT), super-résolution (zoom « SR »)
  * et Portrait (extension Bokeh du fabricant).
  */
@@ -60,6 +68,11 @@ class PhotoController(
     var superRes = false; private set
     var saveDng = false
     @Volatile var busy = false; private set
+    /** Traitement souhaité (réglage de l'utilisateur) et traitement réellement utilisé pour la session en cours. */
+    @Volatile var engine = PhotoEngine.VENDOR
+    @Volatile var effectiveEngine = PhotoEngine.MACAM; private set
+    private var vendorExt = 0
+    private var extZoom: Float? = null
     /** Style personnel appris des retouches Lightroom (null = rendu Ma Cam). */
     @Volatile var style: com.macam.style.Style? = null
     /** Signer les photos (Content Credentials / C2PA). */
@@ -122,7 +135,7 @@ class PhotoController(
 
     // ---- Zéro délai (ZSL) : les dernières images du capteur sont gardées en mémoire en permanence.
     /** Actif en mode Photo : la rafale est déjà prise au moment de l'appui. */
-    private val zsl get() = mode == PhotoMode.PHOTO && !fusion && profile.tier == DeviceProfile.Tier.HIGH
+    private val zsl get() = mode == PhotoMode.PHOTO && !fusion && profile.tier == DeviceProfile.Tier.HIGH && effectiveEngine == PhotoEngine.MACAM
 
     // ---- Fusion de deux objectifs : ultra grand-angle + principal capturés au même instant (caméra logique).
     @Volatile var fusion = false; private set
@@ -164,14 +177,23 @@ class PhotoController(
         lens = l; mode = m
         profile = DeviceProfile(ctx, l.chars)
         calibration = com.macam.calib.SensorCalibration.load(ctx, l.id)
-        fusion = fusionPossible(l)
+        // Choix du traitement : le fabricant d'abord (sa qualité est la référence), sinon le JPEG du téléphone.
+        val logical = logicalId(l.front)
+        vendorExt = when (m) { PhotoMode.PHOTO -> EXT_AUTOMATIC; PhotoMode.NIGHT -> EXT_NIGHT; PhotoMode.PORTRAIT -> EXT_BOKEH }
+        effectiveEngine = when {
+            m == PhotoMode.PORTRAIT -> PhotoEngine.VENDOR
+            engine == PhotoEngine.VENDOR && logical != null && extSupported(logical, vendorExt) -> PhotoEngine.VENDOR
+            m == PhotoMode.PHOTO && engine != PhotoEngine.MACAM -> PhotoEngine.DEVICE
+            else -> PhotoEngine.MACAM
+        }
+        fusion = fusionPossible(l) && effectiveEngine == PhotoEngine.MACAM
         mainLens = if (fusion) Lens.main(lenses) else null
-        superRes = sr && m == PhotoMode.PHOTO && profile.srScale > 0
+        superRes = sr && m == PhotoMode.PHOTO && profile.srScale > 0 && effectiveEngine == PhotoEngine.MACAM
         if (m == PhotoMode.NIGHT || authenticate) motion.start() else motion.stop()
         // Le mode Portrait passe par l'extension du fabricant, disponible sur la caméra logique.
-        val id = if (m == PhotoMode.PORTRAIT) logicalId(l.front) ?: return onError("Portrait indisponible") else l.id
-        // En fusion, on ouvre la caméra logique pour recevoir les deux objectifs en même temps.
-        if (fusion) open(l.parentId, l.parentId, m) else open(id, if (m == PhotoMode.PORTRAIT) id else l.parentId, m)
+        // Traitement du fabricant : caméra logique (le zoom choisit l'objectif). Fusion : logique aussi.
+        if (effectiveEngine == PhotoEngine.VENDOR) open(logical ?: return onError("Caméra indisponible"), logical, m)
+        else if (fusion) open(l.parentId, l.parentId, m) else open(l.id, l.parentId, m)
     }
 
     /** Repli sur la caméra logique si l'objectif physique ne peut pas être ouvert directement. */
@@ -189,7 +211,14 @@ class PhotoController(
             cm.openCamera(id, executor, object : CameraDevice.StateCallback() {
                 override fun onOpened(d: CameraDevice) {
                     device = d
-                    try { if (m == PhotoMode.PORTRAIT) configurePortrait(d) else if (fusion) configureFusion(d) else configure(d) }
+                    try {
+                        when {
+                            effectiveEngine == PhotoEngine.VENDOR -> configureExtension(d)
+                            effectiveEngine == PhotoEngine.DEVICE -> configureDevice(d)
+                            fusion -> configureFusion(d)
+                            else -> configure(d)
+                        }
+                    }
                     catch (e: Exception) { onError("Session impossible : ${e.message}") }
                 }
                 override fun onDisconnected(d: CameraDevice) { d.close() }
@@ -316,8 +345,11 @@ class PhotoController(
     }
 
     /** Statut court et sans jargon (attention sélective, charge cognitive). */
-    fun statusLine() = when (mode) {
-        PhotoMode.PHOTO -> if (superRes) "Zoom 2× haute définition" else "HDR+"
+    fun statusLine() = if (effectiveEngine == PhotoEngine.VENDOR && mode != PhotoMode.PORTRAIT)
+        (if (mode == PhotoMode.NIGHT) "Nuit" else "Photo") + " · traitement ${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }}"
+    else if (effectiveEngine == PhotoEngine.DEVICE) "Photo · traitement du téléphone"
+    else when (mode) {
+        PhotoMode.PHOTO -> if (superRes) "Zoom 2× haute définition" else "HDR+ Ma Cam"
         PhotoMode.NIGHT -> "Nuit · tenez le téléphone stable"
         PhotoMode.PORTRAIT -> "Portrait"
     }
@@ -456,7 +488,8 @@ class PhotoController(
 
     fun capture(deviceOrientation: Int) = handler.post {
         if (busy) return@post
-        if (mode == PhotoMode.PORTRAIT) return@post capturePortrait(deviceOrientation)
+        if (effectiveEngine == PhotoEngine.VENDOR) return@post captureExtension(deviceOrientation)
+        if (effectiveEngine == PhotoEngine.DEVICE) return@post captureDevice(deviceOrientation)
         val s = session ?: return@post; val d = device ?: return@post; val r = reader ?: return@post
         busy = true
         val rotation = jpegRotation(deviceOrientation)
@@ -643,12 +676,14 @@ class PhotoController(
         val t = result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)
         val ccm = FloatArray(9) { i -> t?.getElement(i % 3, i / 3)?.toFloat() ?: if (i % 4 == 0) 1f else 0f }
         val night = mode == PhotoMode.NIGHT
+        // Rendu volontairement doux : contraste presque conservé, netteté modérée (le rendu précédent aplatissait
+        // l'image). En YUV, l'image sort déjà du processeur d'image : on ne la retraite presque pas.
         val look = when {
-            superRes -> Engine.Look(2f, 0.6f, 1.1f, 0.35f, 1f, 1.1f)
-            night -> Engine.Look(1f, 0.62f, 1.05f, 0.35f, 3f, 1.05f)
-            // ZSL : images à l'exposition normale (pas de sous-exposition) → pas de gain, compression plus forte.
-            p.zsl -> Engine.Look(1f, 0.5f, 1.15f, 0.6f, 1f, 1.12f)
-            else -> Engine.Look(2f, 0.55f, 1.15f, 0.6f, 1f, 1.12f)
+            !profile.useRaw -> Engine.Look(1f, 1f, 1f, 0.1f, 0f, 1f)
+            superRes -> Engine.Look(2f, 0.85f, 1.05f, 0.25f, 1f, 1.04f)
+            night -> Engine.Look(1f, 0.8f, 1.02f, 0.25f, 2f, 1.03f)
+            p.zsl -> Engine.Look(1f, 0.85f, 1.05f, 0.3f, 1f, 1.05f)
+            else -> Engine.Look(2f, 0.8f, 1.05f, 0.3f, 1f, 1.05f)
         }
         // Copie de la mosaïque pour le DNG avant le rendu (qui libère les accumulateurs).
         var rawBuf: ByteBuffer? = null
@@ -680,13 +715,86 @@ class PhotoController(
         return if (lens.front) (sensor - deviceOrientation + 360) % 360 else (sensor + deviceOrientation) % 360
     }
 
-    // ------------------------------------------------------------------ Portrait (extension Bokeh)
+    // ------------------------------------------------------------------ JPEG du processeur d'image du téléphone
 
-    private fun configurePortrait(d: CameraDevice) {
-        if (Build.VERSION.SDK_INT < 31) return onError("Portrait : Android 12 minimum")
+    private fun configureDevice(d: CameraDevice) {
+        val map = lens.chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
+        val jpeg = map.getOutputSizes(ImageFormat.JPEG).filter { abs(it.width * 3 - it.height * 4) < it.width / 20 }
+            .maxByOrNull { it.width * it.height } ?: map.getOutputSizes(ImageFormat.JPEG).maxBy { it.width * it.height }
+        val r = ImageReader.newInstance(jpeg.width, jpeg.height, ImageFormat.JPEG, 2); reader = r
+        val pv = previewSurface(previewSize()); preview = pv
+        if (!pv.isValid) return onError("Aperçu indisponible, réessayez")
+        d.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
+            listOf(OutputConfiguration(pv), OutputConfiguration(r.surface)), executor,
+            object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(s: CameraCaptureSession) { session = s; startPreview(); onStatus(statusLine()) }
+                override fun onConfigureFailed(s: CameraCaptureSession) {
+                    if (configureAttempt++ < 2) handler.postDelayed({ device?.let { runCatching { reader?.close() }; configureDevice(it) } }, 350)
+                    else onError("Configuration photo refusée")
+                }
+            }))
+    }
+
+    /** Une photo traitée par le téléphone : débruitage et netteté « haute qualité », ZSL du pilote si disponible. */
+    private fun captureDevice(deviceOrientation: Int) {
+        val s = session ?: return; val d = device ?: return; val r = reader ?: return
+        busy = true
+        releaseBusyAfter(8_000)
+        val name = "MaCam_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        r.setOnImageAvailableListener({ rd ->
+            val img = rd.acquireNextImage() ?: return@setOnImageAvailableListener
+            val buf = img.planes[0].buffer
+            val bytes = ByteArray(buf.remaining()).also { buf.get(it) }
+            img.close()
+            val signer = signerFor(null, 1)
+            worker.execute {
+                try { onSaved(Saver.saveJpegBytes(ctx, bytes, name, signer)); celebrate("Photo enregistrée") }
+                catch (e: Exception) { onError("Enregistrement impossible : ${e.message}") }
+                finally { busy = false }
+            }
+        }, handler)
+        val req = previewRequest(d).apply {
+            addTarget(r.surface)
+            set(CaptureRequest.CONTROL_CAPTURE_INTENT, CameraMetadata.CONTROL_CAPTURE_INTENT_STILL_CAPTURE)
+            set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY)
+            set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_HIGH_QUALITY)
+            set(CaptureRequest.CONTROL_ENABLE_ZSL, true)
+            set(CaptureRequest.JPEG_ORIENTATION, jpegRotation(deviceOrientation))
+            set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+        }.build()
+        try {
+            s.capture(req, object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureFailed(s: CameraCaptureSession, rq: CaptureRequest, f: CaptureFailure) { busy = false; onError("Capture échouée") }
+            }, handler)
+        } catch (e: Exception) { busy = false; onError("Capture impossible : ${e.message}") }
+    }
+
+    /** Garde-fou : si le pilote ne rend jamais l'image (ni succès ni échec), le déclencheur se débloque. */
+    private fun releaseBusyAfter(ms: Long) {
+        val token = Any(); busyToken = token
+        handler.postDelayed({ if (busy && busyToken === token) { busy = false; onStatus(statusLine()); onError("La photo n'a pas été rendue par le téléphone") } }, ms)
+    }
+    @Volatile private var busyToken: Any? = null
+
+    // ------------------------------------------------------------------ traitement du fabricant (extensions)
+
+    private fun extSupported(id: String, ext: Int) = Build.VERSION.SDK_INT >= 31 &&
+        runCatching { ext in cm.getCameraExtensionCharacteristics(id).supportedExtensions }.getOrDefault(false)
+
+    /** Session d'extension du fabricant (Auto, Nuit ou Portrait), avec zoom si le fabricant l'autorise. */
+    private fun configureExtension(d: CameraDevice) {
+        if (Build.VERSION.SDK_INT < 31) return onError("Traitement du fabricant : Android 12 minimum")
         val ec = cm.getCameraExtensionCharacteristics(d.id)
-        val ext = CameraExtensionCharacteristics.EXTENSION_BOKEH
-        if (ext !in ec.supportedExtensions) return onError("Le fabricant ne fournit pas de mode Portrait")
+        val ext = vendorExt
+        if (ext !in ec.supportedExtensions) return onError("Le fabricant ne fournit pas ce traitement")
+        // Objectif choisi = rapport de zoom sur la caméra logique (0,6× ultra grand-angle, 5× téléobjectif…).
+        val main = Lens.main(lenses)
+        val ratio = (lens.eqMm / main.eqMm).toFloat()
+        extZoom = if (Build.VERSION.SDK_INT >= 33 && CaptureRequest.CONTROL_ZOOM_RATIO in ec.getAvailableCaptureRequestKeys(ext)) {
+            val range = cm.getCameraCharacteristics(d.id).get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+            range?.let { ratio.coerceIn(it.lower, it.upper) } ?: ratio
+        } else null
+        if (extZoom == null && lens != main && !lens.front) onError("Zoom non pris en charge par le traitement du fabricant : objectif principal")
         val pvSizes = ec.getExtensionSupportedSizes(ext, SurfaceTexture::class.java)
         val pvSize = pvSizes.filter { it.width * 3 == it.height * 4 }.maxByOrNull { if (it.width <= 1920) it.width else 0 }
             ?: pvSizes.firstOrNull() ?: return onError("Portrait : aucune taille d'aperçu")
@@ -698,19 +806,29 @@ class PhotoController(
             object : CameraExtensionSession.StateCallback() {
                 override fun onConfigured(s: CameraExtensionSession) {
                     extSession = s
-                    val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(pv) }.build()
+                    val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                        addTarget(pv); extZoom?.let { set(CaptureRequest.CONTROL_ZOOM_RATIO, it) }
+                    }.build()
                     s.setRepeatingRequest(req, executor, object : CameraExtensionSession.ExtensionCaptureCallback() {})
                 }
-                override fun onConfigureFailed(s: CameraExtensionSession) { onError("Portrait refusé par le fabricant") }
+                override fun onConfigureFailed(s: CameraExtensionSession) {
+                    // Refus du fabricant : on se rabat sur le JPEG du téléphone (Photo) ou sur Ma Cam (Nuit).
+                    if (mode == PhotoMode.PORTRAIT) return onError("Portrait refusé par le fabricant")
+                    effectiveEngine = if (mode == PhotoMode.PHOTO) PhotoEngine.DEVICE else PhotoEngine.MACAM
+                    handler.post { close(); whenClosed { open(lens.id, lens.parentId, mode) } }
+                }
             })
         d.createExtensionSession(cfg)
-        onStatus("Portrait (traitement du fabricant)")
+        onStatus(statusLine())
     }
 
-    private fun capturePortrait(deviceOrientation: Int) {
+    private fun captureExtension(deviceOrientation: Int) {
         val s = extSession ?: return; val d = device ?: return; val r = reader ?: return
         busy = true
-        val name = "MaCam_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + "_portrait"
+        releaseBusyAfter(if (mode == PhotoMode.NIGHT) 30_000 else 10_000)
+        val suffix = when (mode) { PhotoMode.PORTRAIT -> "_portrait"; PhotoMode.NIGHT -> "_nuit"; else -> "" }
+        val name = "MaCam_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + suffix
+        val label = when (mode) { PhotoMode.PORTRAIT -> "Portrait enregistré"; PhotoMode.NIGHT -> "Photo de nuit enregistrée"; else -> "Photo enregistrée" }
         r.setOnImageAvailableListener({ rd ->
             val img = rd.acquireNextImage() ?: return@setOnImageAvailableListener
             val buf = img.planes[0].buffer
@@ -718,7 +836,7 @@ class PhotoController(
             img.close()
             val signer = signerFor(null, 1)
             worker.execute {
-                try { onSaved(Saver.saveJpegBytes(ctx, bytes, name, signer)); celebrate("Portrait enregistré") }
+                try { onSaved(Saver.saveJpegBytes(ctx, bytes, name, signer)); celebrate(label) }
                 catch (e: Exception) { onError("Enregistrement impossible : ${e.message}") }
                 finally { busy = false }
             }
@@ -727,15 +845,20 @@ class PhotoController(
             addTarget(r.surface)
             set(CaptureRequest.JPEG_ORIENTATION, jpegRotation(deviceOrientation))
             set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+            extZoom?.let { set(CaptureRequest.CONTROL_ZOOM_RATIO, it) }
         }.build()
-        onStatus("Portrait : traitement…")
+        onStatus(if (mode == PhotoMode.NIGHT) "Nuit : ne bougez pas…" else "Traitement…")
         try {
             s.capture(req, executor, object : CameraExtensionSession.ExtensionCaptureCallback() {
-                override fun onCaptureFailed(s: CameraExtensionSession, rq: CaptureRequest) { busy = false; onError("Capture Portrait échouée") }
+                override fun onCaptureFailed(s: CameraExtensionSession, rq: CaptureRequest) { busy = false; onError("Capture échouée") }
             })
         } catch (e: Exception) { busy = false; onError("Capture impossible : ${e.message}") }
     }
 }
+
+private const val EXT_AUTOMATIC = 0  // CameraExtensionCharacteristics.EXTENSION_AUTOMATIC
+private const val EXT_BOKEH = 2      // EXTENSION_BOKEH
+private const val EXT_NIGHT = 4      // EXTENSION_NIGHT
 
 /** Vitesse angulaire moyenne (rad/s) sur la dernière seconde, pour adapter le temps de pose de nuit. */
 class MotionMeter(ctx: Context) : SensorEventListener {
