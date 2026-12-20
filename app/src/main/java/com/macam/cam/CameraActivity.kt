@@ -109,6 +109,8 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         // Mémoire : on rouvre le dernier mode et l'état du panneau de réglages.
         tab = runCatching { Tab.valueOf(prefs.getString("tab", "PHOTO")!!) }.getOrDefault(Tab.PHOTO)
         settingsOpen = prefs.getBoolean("settingsOpen", false)
+        if (!prefs.getBoolean("engineResetV19", false))
+            prefs.edit().putString("engine", "VENDOR").putBoolean("engineResetV19", true).apply()
         hdr = prefs.getBoolean("hdr", true)
         buildUi()
         loadLatestThumbnail()
@@ -266,7 +268,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         // Réponse immédiate (< 400 ms, seuil de Doherty) : un voile masque la réouverture de la caméra.
         curtain.animate().cancel(); curtain.alpha = 1f
         curtain.animate().alpha(0f).setStartDelay(450).setDuration(300).start()
-        for (i in 0 until tabRow.childCount) (tabRow.getChildAt(i) as Button).selected(Tab.entries[i] == t)
+        for (i in 0 until tabRow.childCount) styleTab(tabRow.getChildAt(i) as Button, Tab.entries[i] == t)
     }
 
     /** Affiche le calque des outils pro, tourné et mis à l'échelle comme l'aperçu. */
@@ -324,13 +326,17 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         // Aperçu en portrait (côté long vertical), ajusté pour tenir dans l'écran quelle que soit son orientation.
         val dm = resources.displayMetrics
         val w = minOf(dm.widthPixels, (dm.heightPixels.toLong() * size.height / size.width).toInt())
-        // L'aperçu part du haut : l'info flotte dessus, et le bas passe sous la carte de verre.
-        val tall = size.width * 3 > size.height * 4 + 1
-        // Photo 4:3 : ancrée par le bas, ses 70 derniers dp passent sous la carte de verre.
-        val lp = FrameLayout.LayoutParams(w, w * size.width / size.height, if (tall) Gravity.TOP else Gravity.BOTTOM)
-        if (!tall) lp.bottomMargin = 150.dp
+        // Viseur juste sous la barre du haut, jamais recouvert en photo : on voit tout ce qui sera pris.
+        val h = w * size.width / size.height
+        val lp = FrameLayout.LayoutParams(w, h, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = TOP_BAR.dp }
         surfaceView.layoutParams = lp
-        overlay.layoutParams = FrameLayout.LayoutParams(lp.width, lp.height, lp.gravity).apply { bottomMargin = lp.bottomMargin }
+        overlay.layoutParams = FrameLayout.LayoutParams(w, h, lp.gravity).apply { topMargin = lp.topMargin }
+        // Zooms posés sur le bas de l'image (convention des applis photo), au-dessus des commandes.
+        if (::lensFloat.isInitialized) {
+            val bottomLimit = dm.heightPixels - panelHeight() - 8.dp
+            val y = minOf(TOP_BAR.dp + h - 60.dp, bottomLimit - 52.dp)
+            lensFloat.layoutParams = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = y }
+        }
     }
 
     // ------------------------------------------------------------------ interface
@@ -384,6 +390,9 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         val a = (c ushr 24); if (a == 0) return c
         return ((minOf(255, a + 0x18)) shl 24) or (c and 0xFFFFFF)
     }
+
+    private lateinit var lensFloat: HorizontalScrollView
+    private fun panelHeight() = if (::panelGlass.isInitialized && panelGlass.height > 0) panelGlass.height else 200.dp
 
     private fun buildUi() {
         surfaceView = SurfaceView(this).apply { holder.addCallback(this@CameraActivity) }
@@ -462,15 +471,17 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         }
         photoRow = row().apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            addView(engineBtn); addView(dngBtn); addView(authBtn); addView(styleBtn)
+            addView(dngBtn); addView(authBtn); addView(styleBtn)
         }
         val tabIcons = mapOf(Tab.PHOTO to R.drawable.ic_photo, Tab.NIGHT to R.drawable.ic_night,
             Tab.PORTRAIT to R.drawable.ic_portrait, Tab.VIDEO to R.drawable.ic_video)
+        // Onglets en texte simple (comme les applis photo) : le mode actif est en couleur d'accent.
         tabRow = row().apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(4.dp, 4.dp, 4.dp, 4.dp)
-            background = GradientDrawable().apply { cornerRadius = 24.dp.toFloat(); setColor(0x33000000) }
-            for (t in Tab.entries) addView(chip(t.label, tabIcons[t]) { switchTab(t) })
+            for (t in Tab.entries) addView(chip(t.label.uppercase(), null) { switchTab(t) }.apply {
+                textSize = 13f; letterSpacing = 0.08f; contentDescription = t.label
+                setPadding(14.dp, 0, 14.dp, 0)
+            })
         }
 
         evBar = slider(-24, 24) { v -> cam?.let { it.settings.evSteps = v; it.applySettings() } }
@@ -541,14 +552,20 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 12.dp, 0, 12.dp)
-            addView(scroll(lensRow).center()); addView(scroll(modeRow).center())
+            addView(scroll(modeRow).center())
             addView(imageHeader); addView(scroll(settingsRow))
             addView(aidsHeader); addView(scroll(toolsRow)); addView(scroll(photoRow).center())
             addView(manualPanel)
             addView(shutterRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(0, 8.dp, 0, 10.dp) })
             addView(tabRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { gravity = Gravity.CENTER_HORIZONTAL })
         }
-        panelGlass = GlassView(this, 30.dp.toFloat()).apply { addView(content) }
+        // Panneau de commandes sous le viseur, sur fond sombre (il ne recouvre plus l'image en photo).
+        panelGlass = GlassView(this, 28.dp.toFloat(), tint = 0xB30A0C0E.toInt()).apply { addView(content) }
+        lensFloat = scroll(lensRow)
+        // Traitement visible en haut à droite et changeable d'un toucher (Xiaomi ↔ Ma Cam ↔ téléphone).
+        engineBtn.apply {
+            layoutParams = FrameLayout.LayoutParams(WRAP_CONTENT, 40.dp, Gravity.TOP or Gravity.END).apply { setMargins(0, 8.dp, 12.dp, 0) }
+        }
         // Jauge de stabilité (Stab. Atelier) : fine barre sous l'info.
         stabFill = View(this).apply { background = GradientDrawable().apply { cornerRadius = 3.dp.toFloat(); setColor(accent) } }
         stabBar = FrameLayout(this).apply {
@@ -556,7 +573,11 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             addView(stabFill, FrameLayout.LayoutParams(0, MATCH_PARENT))
             visibility = View.GONE; contentDescription = "Stabilité"
         }
-        infoGlass = GlassView(this, 19.dp.toFloat(), tint = 0x40101418).apply { elevation = 4.dp.toFloat(); addView(info) }
+        // L'info prend la largeur de son texte (elle s'étirait et passait sous le bouton réglages).
+        infoGlass = GlassView(this, 19.dp.toFloat(), tint = 0x40101418).apply {
+            elevation = 4.dp.toFloat(); addView(info, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        }
+        info.maxLines = 1; info.ellipsize = android.text.TextUtils.TruncateAt.END
         Backdrop.source = surfaceView
         installGestures()
 
@@ -568,12 +589,18 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             addView(flash, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(stabBar, FrameLayout.LayoutParams(140.dp, 6.dp, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 58.dp })
             addView(focusRing, FrameLayout.LayoutParams(72.dp, 72.dp))
-            addView(infoGlass, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 12.dp })
-            addView(panelGlass, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(10.dp, 0, 10.dp, 10.dp) })
-            addView(gearBtn, FrameLayout.LayoutParams(46.dp, 46.dp, Gravity.TOP or Gravity.END).apply { setMargins(0, 8.dp, 12.dp, 0) })
+            // Barre du haut : réglages à gauche, info au centre, traitement à droite — rien ne se chevauche.
+            addView(infoGlass, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = 10.dp; marginStart = 70.dp; marginEnd = 70.dp })
+            addView(panelGlass, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(8.dp, 0, 8.dp, 8.dp) })
+            addView(lensFloat, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            addView(gearBtn, FrameLayout.LayoutParams(44.dp, 44.dp, Gravity.TOP or Gravity.START).apply { setMargins(12.dp, 8.dp, 0, 0) })
+            addView(engineBtn)
             addView(curtain, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         })
         layoutPreview(Size(1440, 1080))
+        // Le panneau change de hauteur (réglages ouverts/fermés) : les zooms restent au-dessus.
+        panelGlass.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot) layoutPreview(lastPreviewSize) }
     }
 
     /**
@@ -586,7 +613,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         layoutPreview(if (t == Tab.VIDEO) Size(1920, 1080) else Size(1440, 1080))
         overlay.scaleType = ImageView.ScaleType.CENTER_CROP
         overlay.setImageBitmap(scene)
-        settingsOpen = t == Tab.VIDEO || t == Tab.PHOTO
+        settingsOpen = t == Tab.VIDEO
         // Sans caméra, le flou part de l'image d'exemple (même cadrage que l'aperçu).
         val pw = resources.displayMetrics.widthPixels
         val ph = pw * (if (t == Tab.VIDEO) 1920 else 1440) / 1080
@@ -599,7 +626,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         Backdrop.update(small)
         thumb.setImageBitmap(circle(small))
         info.text = status
-        for (i in 0 until tabRow.childCount) (tabRow.getChildAt(i) as Button).selected(Tab.entries[i] == t)
+        for (i in 0 until tabRow.childCount) styleTab(tabRow.getChildAt(i) as Button, Tab.entries[i] == t)
         lensRow.removeAllViews(); modeRow.removeAllViews()
         if (t != Tab.PORTRAIT) {
             for (l in listOf("0.6x", "1x", "5x")) {
@@ -619,6 +646,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         listOf(eisBtn, gyroBtn, zebraBtn).forEach { it.selected(true) }
         evBar.progress = 0
         for (i in 0 until manualPanel.childCount) manualPanel.getChildAt(i).visibility = if (i < 2) View.VISIBLE else View.GONE
+        if (t != Tab.VIDEO && t != Tab.PORTRAIT) { engineBtn.visibility = View.VISIBLE; engineBtn.text = "Xiaomi" }
     }
 
     /** Jauge active en vidéo avec « Stab. Atelier » : vert = rattrapable, ambre = limite, rouge = trop fort. */
@@ -859,6 +887,17 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); onClick() }
     }
 
+    /** Onglet en texte simple : actif = couleur d'accent soulignée, inactif = blanc atténué, sans fond. */
+    private fun styleTab(b: Button, on: Boolean) {
+        b.background = if (on) GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE; setColor(0); cornerRadius = 0f
+        }.let { line -> android.graphics.drawable.LayerDrawable(arrayOf(line, GradientDrawable().apply { setColor(accent); cornerRadius = 2.dp.toFloat() }))
+            .apply { setLayerGravity(1, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL); setLayerSize(1, 18.dp, 3.dp); setLayerInsetBottom(1, 4.dp) } }
+            else null
+        b.setTextColor(if (on) accent else 0xB3FFFFFF.toInt())
+        b.typeface = android.graphics.Typeface.create("sans-serif-medium", if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+    }
+
     private fun Button.selected(on: Boolean) {
         background = if (on) glass(18, fill = accent, stroke = 0x66FFFFFF) else glass(18)
         val fg = if (on) accentInk else Color.WHITE
@@ -885,7 +924,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun refreshRows() {
-        for (i in 0 until tabRow.childCount) (tabRow.getChildAt(i) as Button).selected(Tab.entries[i] == tab)
+        for (i in 0 until tabRow.childCount) styleTab(tabRow.getChildAt(i) as Button, Tab.entries[i] == tab)
         photo?.let { p -> refreshPhotoRows(p); return }
         val c = cam ?: return
         lensRow.removeAllViews()
@@ -987,17 +1026,19 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             val ours = p.effectiveEngine == PhotoEngine.MACAM
             dngBtn.selected(p.saveDng && ours); dngBtn.isEnabled = ours
             styleBtn.isEnabled = ours
-            engineBtn.text = when (p.engine) {
-                PhotoEngine.VENDOR -> "Traitement ${android.os.Build.MANUFACTURER.replaceFirstChar { it.uppercase() }}"
-                PhotoEngine.MACAM -> "Traitement Ma Cam"; PhotoEngine.DEVICE -> "Traitement téléphone"
+            engineBtn.text = when (p.effectiveEngine) {
+                PhotoEngine.VENDOR -> android.os.Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
+                PhotoEngine.MACAM -> "Ma Cam"; PhotoEngine.DEVICE -> "Téléphone"
             }
-            engineBtn.selected(false); engineBtn.isEnabled = p.mode != PhotoMode.PORTRAIT
+            engineBtn.tooltipText = "Traitement de la photo : ${engineBtn.text} (toucher pour changer)"
+            engineBtn.selected(p.effectiveEngine == PhotoEngine.MACAM)
+            engineBtn.visibility = if (p.mode == PhotoMode.PORTRAIT) View.GONE else View.VISIBLE
             authBtn.selected(p.authenticate)
             styleBtn.selected(p.style != null)
             recordBtn.isEnabled = !p.busy
             setBusy(p.busy)
         }
-        if (photo == null) setBusy(false)
+        if (photo == null) { setBusy(false); engineBtn.visibility = View.GONE }
         // Enregistrement : l'info devient rouge, visible d'un coup d'œil.
         infoGlass.tint = if (cam?.recording == true) 0xB3C62828.toInt() else 0x40101418
         val c = cam ?: run { setStabilityMeter(false); return }
@@ -1137,6 +1178,8 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
     private var startupRecorded = false
 
     private companion object {
+        /** Hauteur de la barre du haut (dp), au-dessus du viseur. */
+        const val TOP_BAR = 60
         @Volatile var watchdogStarted = false
         @Volatile var processStartupMeasured = false
         const val REQ_STYLE = 41
