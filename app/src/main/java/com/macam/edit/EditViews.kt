@@ -29,6 +29,8 @@ class EditCanvas(ctx: Context, private val host: Host) : View(ctx) {
         fun brushErase(): Boolean
         fun cropAspect(): Float
         fun onZoom(zoom: Float) {}
+        /** Glissement horizontal sur l'image (sans outil) : règle le réglage actif. Renvoie (nom, valeur) à afficher. */
+        fun onSwipe(fraction: Float, done: Boolean): Pair<String, String>? = null
     }
 
     enum class Tool { NONE, CROP, MASK, SPOT, PICK, REMOVE }
@@ -39,6 +41,8 @@ class EditCanvas(ctx: Context, private val host: Host) : View(ctx) {
     var showHistogram = true
     private var showOriginal = false
     var zoom = 1f; private set
+    private var swiping = false
+    private var swipeLabel: Pair<String, String>? = null
     private var panX = 0f; private var panY = 0f
     private var pinching = false
     private val scaler = android.view.ScaleGestureDetector(ctx, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -77,6 +81,15 @@ class EditCanvas(ctx: Context, private val host: Host) : View(ctx) {
         c.restore()
         if (zoom > 1.01f) c.drawText("${(zoom * 100).toInt()} %", 12 * d, height - 12 * d, label)
         if (showOriginal) { c.drawText("Avant", 12 * d, 20 * d, label); return }
+        swipeLabel?.let { (n, v) ->
+            // Chambre noire : nom en mono, grande valeur en Syne gras, en bas de l'image.
+            val shade = Paint().apply { shader = LinearGradient(0f, height * 0.55f, 0f, height.toFloat(), 0, 0xCC000000.toInt(), Shader.TileMode.CLAMP) }
+            c.drawRect(0f, height * 0.55f, width.toFloat(), height.toFloat(), shade)
+            val pn = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xAAFFFFFF.toInt(); textSize = 11 * d; letterSpacing = 0.16f; typeface = com.macam.ui.Theme.mono(context) }
+            val pv = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = com.macam.ui.Theme.ORANGE; textSize = 48 * d; typeface = com.macam.ui.Theme.display(context, 700) }
+            c.drawText(n.uppercase(), 24 * d, height - 80 * d, pn)
+            c.drawText(v, 24 * d, height - 24 * d, pv)
+        }
         val p = host.params
         when (host.tool) {
             Tool.CROP -> drawCrop(c, p)
@@ -190,10 +203,15 @@ class EditCanvas(ctx: Context, private val host: Host) : View(ctx) {
                 if (hypot(e.x - downX, e.y - downY) > 8 * d) { moved = true; removeCallbacks(longPress) }
                 if (drag >= 0) { moveHandle(e.x, e.y); if (drag != 98) host.onEdited(false) }
                 else if (moved && zoom > 1.01f) { panX += e.x - lastX; panY += e.y - lastY }
+                else if (moved && host.tool == Tool.NONE && (swiping || abs(e.x - downX) > 1.5f * abs(e.y - downY))) {
+                    swiping = true
+                    swipeLabel = host.onSwipe((e.x - lastX) / width.coerceAtLeast(1), false) ?: swipeLabel
+                }
                 lastX = e.x; lastY = e.y
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress)
+                if (swiping) { swiping = false; host.onSwipe(0f, true); swipeLabel = null; invalidate(); return true }
                 if (showOriginal) { showOriginal = false; invalidate(); return true }
                 if (drag >= 0) host.onEdited(true)
                 else if (!moved && e.actionMasked == MotionEvent.ACTION_UP) {

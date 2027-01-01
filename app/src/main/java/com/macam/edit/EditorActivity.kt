@@ -109,7 +109,7 @@ class EditorActivity : Activity(), EditCanvas.Host {
         frame.addView(canvas, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         busy = ProgressBar(this).apply { isIndeterminate = true; visibility = View.GONE }
         frame.addView(busy, FrameLayout.LayoutParams(36.dp, 36.dp, Gravity.TOP or Gravity.START).apply { setMargins(16.dp, 16.dp, 0, 0) })
-        status = text("Appui long sur l'image : avant / après", 12f).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, 4.dp) }
+        status = text("GLISSEZ ← → SUR L'IMAGE", 10f).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, 4.dp) }
         frame.addView(status, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         root.addView(frame, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         tabs = row().apply { setPadding(6.dp, 0, 6.dp, 0) }
@@ -126,7 +126,23 @@ class EditorActivity : Activity(), EditCanvas.Host {
     private var retouchMode = 0          // 0 correction, 1 tampon, 2 suppression, 3 yeux rouges
     private var showClipping = false; private var showMaskOverlay = false
 
+    /** Réglage piloté par le glissement sur l'image : le dernier curseur touché (ou le premier de l'onglet). */
+    private class Active(val name: String, val min: Float, val max: Float, val step: Float, val get: () -> Float, val apply: (Float) -> Unit, val fmt: (Float) -> String, val done: () -> Unit)
+    private var active: Active? = null
+    private var swipeAcc = 0f
+
+    override fun onSwipe(fraction: Float, done: Boolean): Pair<String, String>? {
+        val a = active ?: return null
+        if (done) { swipeAcc = 0f; a.done(); return null }
+        // Une largeur d'écran = toute la plage ; accumulation pour respecter le pas.
+        swipeAcc += fraction * (a.max - a.min)
+        val n = (swipeAcc / a.step).toInt()
+        if (n != 0) { swipeAcc -= n * a.step; a.apply((a.get() + n * a.step).coerceIn(a.min, a.max)) }
+        return a.name to a.fmt(a.get())
+    }
+
     private fun showTab(t: String) {
+        active = null
         tab = t
         tabs.removeAllViews()
         TABS.forEach { name -> tabs.addView(Button(this).apply {
@@ -232,12 +248,16 @@ class EditorActivity : Activity(), EditCanvas.Host {
             if (now - lastTap < 350) { set(def); sb.progress = ((def - min) / step).roundToInt(); value.text = fmt(def); if (commit) commit() else render(false) }
             lastTap = now
         }
+        val me = Active(name, min, max, step, get, { v -> set(v); sb.progress = ((v - min) / step).roundToInt(); value.text = fmt(v); render(false) }, ::fmt,
+            { if (commit) commit() })
+        if (active == null) active = me
+        head.setOnClickListener { active = me }
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 val v = min + p * step; set(v); value.text = fmt(v); if (commit) render(false)
             }
-            override fun onStartTrackingTouch(s: SeekBar) {}
+            override fun onStartTrackingTouch(s: SeekBar) { active = me }
             override fun onStopTrackingTouch(s: SeekBar) { if (commit) commit() }
         })
         sb.setPadding(8.dp, 0, 8.dp, 0); sb.minimumHeight = 0
@@ -663,7 +683,7 @@ class EditorActivity : Activity(), EditCanvas.Host {
                     preview = img
                     params = runCatching { Params.fromJson(JSONObject(sidecar(uri).readText())) }.getOrDefault(Params())
                     lastCommitted = params.toJson().toString(); undo.clear(); redo.clear(); selectedMask = null
-                    status.text = if (sidecar(uri).exists()) "Retouche précédente rétablie" else "Appui long sur l'image : avant / après"
+                    status.text = if (sidecar(uri).exists()) "Retouche précédente rétablie" else "GLISSEZ ← → SUR L'IMAGE"
                     showTab(tab); render(true)
                 }.onFailure { Toast.makeText(this, "Impossible d'ouvrir cette image : ${it.message}", Toast.LENGTH_LONG).show(); busy.visibility = View.GONE }
             }
@@ -862,7 +882,7 @@ class EditorActivity : Activity(), EditCanvas.Host {
         showTab(tabName)
         val g = Geometry.render(preview!!, params, fullFrame, 1200); val o = Develop.render(g, params, fullFrame)
         canvas.image = Bitmap.createBitmap(o.px, o.w, o.h, Bitmap.Config.ARGB_8888); canvas.histogram = Develop.histogram(o)
-        busy.visibility = View.GONE; status.text = "Appui long sur l'image : avant / après"
+        busy.visibility = View.GONE; status.text = "GLISSEZ ← → SUR L'IMAGE"
     }
 
     companion object {

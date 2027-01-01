@@ -325,16 +325,19 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         lastPreviewSize = size
         // Aperçu en portrait (côté long vertical), ajusté pour tenir dans l'écran quelle que soit son orientation.
         val dm = resources.displayMetrics
-        val w = minOf(dm.widthPixels, (dm.heightPixels.toLong() * size.height / size.width).toInt())
-        // Viseur juste sous la barre du haut, jamais recouvert en photo : on voit tout ce qui sera pris.
-        val h = w * size.width / size.height
-        val lp = FrameLayout.LayoutParams(w, h, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = TOP_BAR.dp }
+        // Chambre noire : la visée remplit tout l'écran (recadrage centré, façon « cover »).
+        val root = surfaceView.parent as? View
+        val sw = root?.width?.takeIf { it > 0 } ?: dm.widthPixels
+        val sh = root?.height?.takeIf { it > 0 } ?: dm.heightPixels
+        var h = sh; var w = (h.toLong() * size.height / size.width).toInt()
+        if (w < sw) { w = sw; h = (w.toLong() * size.width / size.height).toInt() }
+        val lp = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
         surfaceView.layoutParams = lp
-        overlay.layoutParams = FrameLayout.LayoutParams(w, h, lp.gravity).apply { topMargin = lp.topMargin }
+        overlay.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
         // Zooms posés sur le bas de l'image (convention des applis photo), au-dessus des commandes.
         if (::lensFloat.isInitialized) {
             val bottomLimit = dm.heightPixels - panelHeight() - 8.dp
-            val y = minOf(TOP_BAR.dp + h - 60.dp, bottomLimit - 52.dp)
+            val y = bottomLimit - 52.dp
             lensFloat.layoutParams = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = y }
         }
     }
@@ -559,7 +562,9 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             addView(tabRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { gravity = Gravity.CENTER_HORIZONTAL })
         }
         // Panneau de commandes sous le viseur, sur fond sombre (il ne recouvre plus l'image en photo).
-        panelGlass = GlassView(this, 0f, tint = com.macam.ui.Theme.BG, plain = true).apply { addView(content) }
+        panelGlass = GlassView(this, 0f, tint = 0, plain = true).apply { addView(content)
+            // Fondu sombre vers le bas : commandes lisibles sur la visée plein écran.
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00000000, 0x99000000.toInt(), 0xDD000000.toInt())) }
         lensFloat = scroll(lensRow)
         // Traitement visible en haut à droite et changeable d'un toucher (Xiaomi ↔ Ma Cam ↔ téléphone).
         engineBtn.apply {
@@ -587,6 +592,8 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             addView(flash, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(stabBar, FrameLayout.LayoutParams(140.dp, 6.dp, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 58.dp })
             addView(focusRing, FrameLayout.LayoutParams(72.dp, 72.dp))
+            addView(View(context).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xB3000000.toInt(), 0)) },
+                FrameLayout.LayoutParams(MATCH_PARENT, 140.dp, Gravity.TOP))
             // Barre du haut : réglages à gauche, info au centre, traitement à droite — rien ne se chevauche.
             addView(infoGlass, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
                 topMargin = 10.dp; marginStart = 70.dp; marginEnd = 70.dp })
