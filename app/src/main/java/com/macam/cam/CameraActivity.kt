@@ -430,11 +430,12 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         falseBtn = chip("Couleurs", R.drawable.ic_falsecolor) { cam?.let { it.tools.falseColor = !it.tools.falseColor; it.applySettings() }; refreshButtons() }
         flatBtn = chip("Profil Log", R.drawable.ic_flat) { cam?.let { it.settings.flat = !it.settings.flat; it.applySettings() }; refreshButtons() }
         val studioBtn = chip("Atelier", R.drawable.ic_studio) { openStudio(null) }
+        val editBtn = chip("Retoucher", R.drawable.ic_tune) { openEditor() }
         clapBtn = chip("Clap", R.drawable.ic_clap) {
             cam?.let { it.settings.syncClap = !it.settings.syncClap; if (it.settings.syncClap) info.text = "Clap sonore au début de chaque vidéo (synchro multicam)" }
             refreshButtons()
         }
-        toolsRow = row().apply { listOf(studioBtn, zebraBtn, peakBtn, falseBtn, flatBtn, gyroBtn, clapBtn).forEach { addView(it) } }
+        toolsRow = row().apply { listOf(editBtn, studioBtn, zebraBtn, peakBtn, falseBtn, flatBtn, gyroBtn, clapBtn).forEach { addView(it) } }
         dngBtn = chip("RAW", R.drawable.ic_raw) { photo?.let { it.saveDng = !it.saveDng }; refreshButtons() }
         styleBtn = chip("Mon style", R.drawable.ic_flat) {
             com.macam.Pro.gate(this, "Style personnel") {
@@ -826,6 +827,11 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             data = video; addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         })
     }
+
+    /** Éditeur photo : ouvre la dernière photo prise, sinon le sélecteur d'images. */
+    private fun openEditor() = startActivity(Intent(this, com.macam.edit.EditorActivity::class.java).apply {
+        thumbUri?.takeIf { !it.toString().contains("video") }?.let { data = it; addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    })
 
     private fun openLastCapture() {
         val u = thumbUri ?: return Toast.makeText(this, "Aucune capture pour l'instant", Toast.LENGTH_SHORT).show()

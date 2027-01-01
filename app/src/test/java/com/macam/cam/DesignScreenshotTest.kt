@@ -50,5 +50,20 @@ class DesignScreenshotTest {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); root.draw(Canvas(bmp))
         File(File("build/design").apply { mkdirs() }, "5_atelier.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+    private fun editor(tab: String, out: String, setup: (com.macam.edit.Params) -> Unit) {
+        val act = Robolectric.buildActivity(com.macam.edit.EditorActivity::class.java).setup().get()
+        act.demo(scene("scene_day.jpg"), tab, setup)
+        val root = act.window.decorView
+        val w = 393 * 3; val h = 852 * 3
+        root.measure(android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(h, android.view.View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, w, h)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); root.draw(Canvas(bmp))
+        File(File("build/design").apply { mkdirs() }, out).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+    @Test fun editorLight() = editor("Lumière", "6_retouche.png") { it.exposure = .3f; it.shadows = 35f; it.highlights = -40f; it.vibrance = 20f }
+    @Test fun editorMask() = editor("Masques", "7_masques.png") { it.masks += com.macam.edit.Mask(com.macam.edit.Mask.Type.LINEAR).apply {
+        name = "Ciel"; x0 = .5f; y0 = 0f; x1 = .5f; y1 = .45f; local.exposure = -.6f; local.saturation = 25f } }
+    @Test fun editorCurve() = editor("Courbe", "8_courbe.png") { it.curves[0].apply { clear(); add(0f to .04f); add(.25f to .2f); add(.75f to .82f); add(1f to 1f) } }
     @Test fun portrait() = shoot(Tab.PORTRAIT, "scene_city.jpg", "Portrait (traitement du fabricant)", "4_portrait.png")
 }

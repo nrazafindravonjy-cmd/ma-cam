@@ -10,8 +10,8 @@ android {
         applicationId = "com.macam"
         minSdk = 29
         targetSdk = 36
-        versionCode = 19
-        versionName = "0.19"
+        versionCode = 20
+        versionName = "0.20"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild { cmake { arguments += "-DANDROID_ARM_NEON=TRUE" } }
     }
@@ -33,6 +33,7 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            it.maxHeapSize = "512m"   // environ le tas largeHeap d'un téléphone : le rendu 12 MP doit y tenir
             it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
         }
     }

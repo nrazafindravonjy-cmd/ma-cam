@@ -44,14 +44,14 @@ object Saver {
     /** JPEG qualité 95 avec orientation et métadonnées EXIF. */
     /** [sign] (facultatif) signe le JPEG finalisé (EXIF compris) : src → dst. */
     fun saveJpeg(ctx: Context, bmp: Bitmap, rotation: Int, name: String, iso: Int?, exposureNs: Long?, frames: Int,
-                 sign: ((File, File) -> Unit)? = null): android.net.Uri {
+                 sign: ((File, File) -> Unit)? = null, software: String? = null): android.net.Uri {
         val tmp = File(ctx.cacheDir, "$name.jpg")
         tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         ExifInterface(tmp.absolutePath).apply {
             setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(rotation).toString())
             setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER)
             setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
-            setAttribute(ExifInterface.TAG_SOFTWARE, "Ma Cam ($frames images fusionnées)")
+            setAttribute(ExifInterface.TAG_SOFTWARE, software ?: "Ma Cam ($frames images fusionnées)")
             setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL,
                 java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US).format(java.util.Date()))
             iso?.let { setAttribute(ExifInterface.TAG_ISO_SPEED_RATINGS, it.toString()) }

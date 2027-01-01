@@ -139,7 +139,25 @@ object Authenticity {
     /**
      * Signe [src] (JPEG) en [dst] avec un manifeste C2PA. [capture] décrit la prise de vue (objectif, ISO…).
      */
-    fun signJpeg(ctx: Context, src: File, dst: File, capture: JSONObject, motion: List<FloatArray>) {
+    fun signJpeg(ctx: Context, src: File, dst: File, capture: JSONObject, motion: List<FloatArray>) =
+        sign(ctx, src, dst, JSONObject().apply {
+            put("action", "c2pa.created")
+            // Image calculée à partir de plusieurs captures du capteur (fusion multi-images).
+            put("digitalSourceType", "http://cv.iptc.org/newscodes/digitalsourcetype/computationalCapture")
+        }, "com.macam.capture", JSONObject(capture.toString()).apply {
+            put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
+            put("android", Build.VERSION.RELEASE)
+            put("motion", motionFingerprint(motion))
+            put("key_attestation", attestation())
+            put("strongbox", strongBox)
+        })
+
+    /** Signe une copie retouchée : l'action « c2pa.edited » décrit les réglages appliqués. */
+    fun signEdit(ctx: Context, src: File, dst: File, edits: JSONObject) =
+        sign(ctx, src, dst, JSONObject().apply { put("action", "c2pa.edited"); put("parameters", edits) },
+            "com.macam.edit", JSONObject(edits.toString()).apply { put("device", "${Build.MANUFACTURER} ${Build.MODEL}"); put("strongbox", strongBox) })
+
+    private fun sign(ctx: Context, src: File, dst: File, action: JSONObject, label: String, data: JSONObject) {
         val certs = chain(ctx)
         val key = ks.getKey(KEY_ALIAS, null) as PrivateKey
         val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
@@ -148,24 +166,8 @@ object Authenticity {
             put("title", src.name)
             put("format", "image/jpeg")
             put("assertions", JSONArray().apply {
-                put(JSONObject().apply {
-                    put("label", "c2pa.actions")
-                    put("data", JSONObject().put("actions", JSONArray().put(JSONObject().apply {
-                        put("action", "c2pa.created")
-                        // Image calculée à partir de plusieurs captures du capteur (fusion multi-images).
-                        put("digitalSourceType", "http://cv.iptc.org/newscodes/digitalsourcetype/computationalCapture")
-                    })))
-                })
-                put(JSONObject().apply {
-                    put("label", "com.macam.capture")
-                    put("data", JSONObject(capture.toString()).apply {
-                        put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
-                        put("android", Build.VERSION.RELEASE)
-                        put("motion", motionFingerprint(motion))
-                        put("key_attestation", attestation())
-                        put("strongbox", strongBox)
-                    })
-                })
+                put(JSONObject().apply { put("label", "c2pa.actions"); put("data", JSONObject().put("actions", JSONArray().put(action))) })
+                put(JSONObject().apply { put("label", label); put("data", data) })
             })
         }.toString()
         val signer = Signer.withCallback(SigningAlgorithm.ES256, certs, null) { data ->
