@@ -143,6 +143,7 @@ class EditorActivity : Activity(), EditCanvas.Host {
 
     private fun showTab(t: String) {
         active = null
+        panel.post { com.macam.ui.Theme.refresh(this) }
         tab = t
         tabs.removeAllViews()
         TABS.forEach { name -> tabs.addView(Button(this).apply {
@@ -882,6 +883,7 @@ class EditorActivity : Activity(), EditCanvas.Host {
         showTab(tabName)
         val g = Geometry.render(preview!!, params, fullFrame, 1200); val o = Develop.render(g, params, fullFrame)
         canvas.image = Bitmap.createBitmap(o.px, o.w, o.h, Bitmap.Config.ARGB_8888); canvas.histogram = Develop.histogram(o)
+        com.macam.ui.Theme.refresh(this)
         busy.visibility = View.GONE; status.text = "GLISSEZ ← → SUR L'IMAGE"
     }
 

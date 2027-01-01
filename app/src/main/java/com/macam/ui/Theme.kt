@@ -38,13 +38,14 @@ object Theme {
     }
 
     // ---- Typographie « Chambre noire » : Syne (titres, gras) + IBM Plex Mono (données, libellés) ----
-    private var syne: Typeface? = null
+    // Graisses construites explicitement depuis la police variable (Typeface.create(base, poids) retombait sur la police système).
+    private val syne = HashMap<Int, Typeface>()
     private var mono: Typeface? = null
-    fun display(ctx: Context, weight: Int = 700): Typeface {
-        val base = syne ?: runCatching { ctx.resources.getFont(com.macam.R.font.syne) }.getOrNull()?.also { syne = it } ?: return Typeface.DEFAULT_BOLD
-        return Typeface.create(base, weight, false)
+    fun display(ctx: Context, weight: Int = 700): Typeface = syne.getOrPut(weight) {
+        runCatching { Typeface.Builder(ctx.assets, "fonts/syne.ttf").setFontVariationSettings("'wght' $weight").setWeight(weight).build() }.getOrNull()
+            ?: Typeface.DEFAULT_BOLD
     }
-    fun mono(ctx: Context): Typeface = mono ?: runCatching { ctx.resources.getFont(com.macam.R.font.plex_mono) }.getOrNull()?.also { mono = it } ?: Typeface.MONOSPACE
+    fun mono(ctx: Context): Typeface = mono ?: (runCatching { Typeface.Builder(ctx.assets, "fonts/plex_mono.ttf").build() }.getOrNull() ?: Typeface.MONOSPACE).also { mono = it }
 
     /**
      * Applique la charte à tout l'écran, y compris aux vues ajoutées plus tard :
@@ -56,6 +57,8 @@ object Theme {
         apply()
         root.viewTreeObserver.addOnGlobalLayoutListener { apply() }
     }
+    /** Réapplique la charte aux vues créées depuis (panneaux reconstruits). */
+    fun refresh(a: Activity) = walk(a.window.decorView, a)
     private fun walk(v: View, ctx: Context) {
         if (v is TextView && v.getTag(com.macam.R.id.font_done) == null) {
             v.setTag(com.macam.R.id.font_done, true)

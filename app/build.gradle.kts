@@ -10,8 +10,8 @@ android {
         applicationId = "com.macam"
         minSdk = 29
         targetSdk = 36
-        versionCode = 24
-        versionName = "0.24"
+        versionCode = 25
+        versionName = "0.25"
         externalNativeBuild { cmake { arguments += "-DANDROID_ARM_NEON=TRUE" } }
     }
     ndkVersion = "27.1.12297006"
