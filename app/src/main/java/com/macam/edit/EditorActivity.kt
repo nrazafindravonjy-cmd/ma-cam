@@ -117,6 +117,7 @@ class EditorActivity : Activity(), EditCanvas.Host {
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16.dp, 2.dp, 16.dp, 8.dp) }
         root.addView(ScrollView(this).apply { addView(panel); isVerticalFadingEdgeEnabled = true }, LinearLayout.LayoutParams(MATCH_PARENT, 290.dp))
         setContentView(root)
+        com.macam.ui.Theme.fonts(this)
         showTab(tab)
     }
 

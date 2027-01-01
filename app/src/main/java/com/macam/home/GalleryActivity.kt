@@ -76,6 +76,7 @@ class GalleryActivity : Activity() {
         }
         root.addView(empty, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         setContentView(root)
+        com.macam.ui.Theme.fonts(this)
         if (hasAccess()) load() else { showEmpty(true); requestAccess() }
     }
 

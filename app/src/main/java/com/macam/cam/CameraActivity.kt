@@ -477,8 +477,8 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         // Onglets en texte simple (comme les applis photo) : le mode actif est en couleur d'accent.
         tabRow = row().apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            for (t in Tab.entries) addView(chip(t.label.uppercase(), null) { switchTab(t) }.apply {
-                textSize = 13f; letterSpacing = 0.08f; contentDescription = t.label
+            for (t in Tab.entries) addView(chip(t.label, null) { switchTab(t) }.apply {
+                textSize = 14f; letterSpacing = 0f; contentDescription = t.label
                 setPadding(14.dp, 0, 14.dp, 0)
             })
         }
@@ -596,6 +596,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             addView(engineBtn)
             addView(curtain, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         })
+        com.macam.ui.Theme.fonts(this)
         layoutPreview(Size(1440, 1080))
         // Le panneau change de hauteur (réglages ouverts/fermés) : les zooms restent au-dessus.
         panelGlass.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot) layoutPreview(lastPreviewSize) }
@@ -842,12 +843,12 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         if (!::recordBtn.isInitialized) return
         val video = tab == Tab.VIDEO
         val rec = cam?.recording == true
-        val ring = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0); setStroke(3.dp, Color.WHITE) }
+        val ring = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0); setStroke((1.5f * resources.displayMetrics.density).toInt(), Color.WHITE) }
         val core = GradientDrawable().apply {
             if (rec) { shape = GradientDrawable.RECTANGLE; cornerRadius = 6.dp.toFloat() } else shape = GradientDrawable.OVAL
-            setColor(if (video) 0xFFFF3B30.toInt() else Color.WHITE)
+            setColor(if (video) 0xFFFF3B30.toInt() else accent)   // chambre noire : point orange
         }
-        val inset = if (rec) 24.dp else 7.dp
+        val inset = if (rec) 24.dp else if (video) 20.dp else 30.dp
         val layers = mutableListOf<android.graphics.drawable.Drawable>(ring, core)
         if (!video && progress >= 0f) layers += ProgressArc(progress, accent, 4.dp.toFloat())
         recordBtn.background = android.graphics.drawable.LayerDrawable(layers.toTypedArray()).apply {
