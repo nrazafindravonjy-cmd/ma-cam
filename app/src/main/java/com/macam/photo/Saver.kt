@@ -44,9 +44,9 @@ object Saver {
     /** JPEG qualité 95 avec orientation et métadonnées EXIF. */
     /** [sign] (facultatif) signe le JPEG finalisé (EXIF compris) : src → dst. */
     fun saveJpeg(ctx: Context, bmp: Bitmap, rotation: Int, name: String, iso: Int?, exposureNs: Long?, frames: Int,
-                 sign: ((File, File) -> Unit)? = null, software: String? = null): android.net.Uri {
+                 sign: ((File, File) -> Unit)? = null, software: String? = null, quality: Int = 95): android.net.Uri {
         val tmp = File(ctx.cacheDir, "$name.jpg")
-        tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, quality, it) }
         ExifInterface(tmp.absolutePath).apply {
             setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(rotation).toString())
             setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER)
@@ -62,6 +62,10 @@ object Saver {
         return try { insert(ctx, "$name.jpg", "image/jpeg") { o -> out.inputStream().use { it.copyTo(o) } } }
         finally { tmp.delete(); out.delete() }
     }
+
+    /** PNG sans perte (retouches destinées à être reprises ailleurs). */
+    fun savePng(ctx: Context, bmp: Bitmap, name: String): android.net.Uri =
+        insert(ctx, "$name.png", "image/png") { o -> bmp.compress(Bitmap.CompressFormat.PNG, 100, o) }
 
     /** Applique la signature si demandée ; en cas d'échec, la photo est gardée non signée (jamais perdue). */
     private fun signed(ctx: Context, src: File, name: String, sign: ((File, File) -> Unit)?): File {

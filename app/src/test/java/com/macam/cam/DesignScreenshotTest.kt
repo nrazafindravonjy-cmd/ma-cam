@@ -65,5 +65,6 @@ class DesignScreenshotTest {
     @Test fun editorMask() = editor("Masques", "7_masques.png") { it.masks += com.macam.edit.Mask(com.macam.edit.Mask.Type.LINEAR).apply {
         name = "Ciel"; x0 = .5f; y0 = 0f; x1 = .5f; y1 = .45f; local.exposure = -.6f; local.saturation = 25f } }
     @Test fun editorCurve() = editor("Courbe", "8_courbe.png") { it.curves[0].apply { clear(); add(0f to .04f); add(.25f to .2f); add(.75f to .82f); add(1f to 1f) } }
+    @Test fun editorRetouch() = editor("Correcteur", "9_correcteur.png") { }
     @Test fun portrait() = shoot(Tab.PORTRAIT, "scene_city.jpg", "Portrait (traitement du fabricant)", "4_portrait.png")
 }

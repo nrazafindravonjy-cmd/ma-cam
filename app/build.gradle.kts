@@ -10,8 +10,8 @@ android {
         applicationId = "com.macam"
         minSdk = 29
         targetSdk = 36
-        versionCode = 20
-        versionName = "0.20"
+        versionCode = 21
+        versionName = "0.21"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild { cmake { arguments += "-DANDROID_ARM_NEON=TRUE" } }
     }
@@ -40,6 +40,8 @@ android {
 }
 
 dependencies {
+    // Sélection des personnes (modèle embarqué dans l'APK, fonctionne hors ligne).
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
     implementation("com.android.billingclient:billing:7.1.1")
     implementation("com.github.contentauth:c2pa-android:0.0.17")
     implementation("org.bouncycastle:bcpkix-jdk18on:1.81")

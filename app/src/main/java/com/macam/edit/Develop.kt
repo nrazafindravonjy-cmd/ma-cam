@@ -115,23 +115,42 @@ object Geometry {
         val half = 0.5f * sqrt((ow * ow + oh * oh).toFloat())
         val kd = -p.distortion / 100f * 0.18f
         val ca2 = p.defringe / 100f * 0.0015f
-        val identity = p.angle == 0f && p.distortion == 0f && p.defringe == 0f && sc == 1f && p.rot90 % 4 == 0 && !p.flipH
+        val gV = p.perspV / 100f * 0.4f; val gH = p.perspH / 100f * 0.4f
+        val ps = max(0.2f, p.perspScale / 100f); val pa = p.perspAspect / 100f * 0.5f
+        val pox = p.perspX / 100f * 0.5f; val poy = p.perspY / 100f * 0.5f
+        val persp = gV != 0f || gH != 0f || ps != 1f || pa != 0f || pox != 0f || poy != 0f
+        val lv = p.lensVignette / 100f * 0.9f
+        val identity = p.angle == 0f && p.distortion == 0f && p.defringe == 0f && sc == 1f && p.rot90 % 4 == 0 && !p.flipH && !persp && lv == 0f
         Planes.rows(H) { y0, y1 ->
             for (y in y0 until y1) for (x in 0 until W) {
                 if (identity) { out.px[y * W + x] = src.px[(y + (t * oh).toInt()).coerceIn(0, src.h - 1) * src.w + (x + (l * ow).toInt()).coerceIn(0, src.w - 1)]; continue }
                 // Point du cadre redressé (pixels orientés), puis rotation inverse autour du centre.
                 val qx = (l + (x + 0.5f) / W * (r - l)) * ow - cx; val qy = (t + (y + 0.5f) / H * (b - t)) * oh - cy
-                var ux = qx * ca - qy * sa; var uy = qx * sa + qy * ca
+                var px0 = qx; var py0 = qy
+                if (persp) {
+                    var nx = qx / cx / (ps * (1 + pa)) - pox; var ny = qy / cy / (ps * (1 - pa)) - poy
+                    val wv = 1 + gV * ny + gH * nx
+                    nx /= wv; ny /= wv
+                    px0 = nx * cx; py0 = ny * cy
+                }
+                var ux = px0 * ca - py0 * sa; var uy = px0 * sa + py0 * ca
                 val rr = (ux * ux + uy * uy) / (half * half)
                 val kdist = 1 + kd * rr
                 ux *= kdist; uy *= kdist
-                if (ca2 == 0f) out.px[y * W + x] = sample(src, p, ow, oh, ux + cx, uy + cy, -1)
+                var v = if (ca2 == 0f) sample(src, p, ow, oh, ux + cx, uy + cy, -1)
                 else {
                     val g = sample(src, p, ow, oh, ux + cx, uy + cy, -1)
                     val rc = sample(src, p, ow, oh, ux * (1 + ca2) + cx, uy * (1 + ca2) + cy, 16)
                     val bc = sample(src, p, ow, oh, ux * (1 - ca2) + cx, uy * (1 - ca2) + cy, 0)
-                    out.px[y * W + x] = (g and 0xFF00FF00.toInt()) or (rc and 0xFF0000) or (bc and 0xFF)
+                    (g and 0xFF00FF00.toInt()) or (rc and 0xFF0000) or (bc and 0xFF)
                 }
+                if (lv != 0f) {
+                    // Vignetage optique : gain radial (cos⁴ approché) autour du centre de l'objectif.
+                    val k = 1 + lv * rr * (1 + rr)
+                    fun ch(s: Int) = (Tone.enc(Tone.LIN[(v shr s) and 0xFF] * k)) shl s
+                    v = (0xFF shl 24) or ch(16) or ch(8) or ch(0)
+                }
+                out.px[y * W + x] = v
             }
         }
         return out
@@ -174,7 +193,12 @@ object Develop {
     fun render(img: Img, p: Params, full: Boolean = false, inPlace: Boolean = false): Img {
         val w = img.w; val h = img.h; val n = w * h
         // Chaque pixel n'est lu qu'à sa propre position (les voisins viennent des plans flous) : le rendu peut écraser la source.
-        val src = if (p.spots.isEmpty()) img else (if (inPlace) img else img.copy()).also { Heal.apply(it, p, full) }
+        val pre = p.spots.isNotEmpty() || p.redEyes.isNotEmpty() || p.removals.isNotEmpty()
+        val src = if (!pre) img else (if (inPlace) img else img.copy()).also {
+            if (p.removals.isNotEmpty()) Inpaint.apply(it, p, full)
+            if (p.spots.isNotEmpty()) Heal.apply(it, p, full)
+            if (p.redEyes.isNotEmpty()) RedEye.apply(it, p, full)
+        }
         val out = if (inPlace) src else Img(w, h)
         val minDim = min(w, h)
         // Luminance perceptuelle (gamma 2) de la source, et ses versions floutées à trois échelles.
@@ -187,7 +211,7 @@ object Develop {
         val small = L0.copyOf().also { Planes.box(it, w, h, smallR); Planes.box(it, w, h, smallR) }
         val mid = Grid.of(L0, w, h, max(1, minDim / 240)).blur(2, 2)
         val big = Grid.of(L0, w, h, max(1, minDim / 48)).blur(2, 3)
-        val needHaze = p.dehaze != 0f
+        val needHaze = p.dehaze != 0f || p.masks.any { it.local.dehaze != 0f }
         val haze = if (needHaze) Grid.of(w, h, max(1, minDim / 24)) { i -> val c = src.px[i]
             sqrt(Tone.LIN[min((c shr 16) and 0xFF, min((c shr 8) and 0xFF, c and 0xFF))]) }.blur(1, 2) else null
         val airlight = if (needHaze) percentile(L0, 0.995f) else 1f
@@ -198,6 +222,15 @@ object Develop {
         val curveOn = BooleanArray(4) { !Curve.isIdentity(p.curves[it]) }
         val lut = p.lut?.takeIf { p.lutSize >= 2 && it.size == p.lutSize * p.lutSize * p.lutSize * 3 && p.lutAmount > 0f }
         val hslOn = p.hsl.any { it != 0f }
+        val calOn = p.calib.any { it != 0f }
+        val calAdj = FloatArray(24).also {
+            // Primaires R, V, B mappées sur des bandes larges (rouge, vert, bleu) : (teinte, saturation).
+            it[0] = p.calib[0]; it[1] = p.calib[1]; it[9] = p.calib[2]; it[10] = p.calib[3]; it[15] = p.calib[4]; it[16] = p.calib[5] }
+        val calHues = floatArrayOf(0f, 60f, 90f, 120f, 180f, 240f, 300f, 330f)
+        val paramOn = p.paramCurve.any { it != 0f }
+        val paramT = if (paramOn) FloatArray(1025) { i -> val x = i / 1024f
+            (x + p.paramCurve[3] / 100f * 0.12f * bump(x, 0.125f) + p.paramCurve[2] / 100f * 0.12f * bump(x, 0.375f) +
+                p.paramCurve[1] / 100f * 0.12f * bump(x, 0.625f) + p.paramCurve[0] / 100f * 0.12f * bump(x, 0.875f)).coerceIn(0f, 1f) } else null
         val gradeOn = p.grade.indices.any { it % 3 != 0 && p.grade[it] != 0f }
         val sharpGain = p.sharpen / 100f * 1.4f * (0.6f + p.sharpenDetail / 100f * 0.8f)
         val maskTh = p.sharpenMasking / 100f * 0.06f
@@ -216,12 +249,14 @@ object Develop {
                 // Réglages effectifs : globaux + contributions des masques.
                 var ev = p.exposure; var con = p.contrast; var hl = p.highlights; var sh = p.shadows
                 var tmp = p.temp; var tnt = p.tint; var sat = p.saturation; var cla = p.clarity; var shp = 0f
+                var whi = p.whites; var bla = p.blacks; var tex = p.texture; var dhz = p.dehaze; var nrl = p.nrLuma
                 for (k in masks.indices) {
                     val m = masks[k].weight(x, y, l0, c); mw[k] = m
                     if (m <= 0f) continue
                     val lo = p.masks[k].local
                     ev += m * lo.exposure; con += m * lo.contrast; hl += m * lo.highlights; sh += m * lo.shadows
                     tmp += m * lo.temp; tnt += m * lo.tint; sat += m * lo.saturation; cla += m * lo.clarity; shp += m * lo.sharpness
+                    whi += m * lo.whites; bla += m * lo.blacks; tex += m * lo.texture; dhz += m * lo.dehaze; nrl += m * lo.noise
                 }
                 // Balance des blancs et exposition (lumière linéaire).
                 val tt = tmp / 100f; val tn = tnt / 100f
@@ -232,6 +267,7 @@ object Develop {
                 val kp = sqrt(k)
                 // Perceptuel (gamma 2).
                 var pr = sqrt(r); var pg = sqrt(g); var pb = sqrt(b)
+                if (calOn) { val o = Color3.hsl(pr, pg, pb, calAdj, calHues); pr = o[0]; pg = o[1]; pb = o[2] }
                 var L = sqrt(0.2126f * r + 0.7152f * g + 0.0722f * b)
                 if (chroma != null && L > EPS) {
                     val a = p.nrColor / 100f
@@ -244,8 +280,8 @@ object Develop {
                 val sm = small[i] * kp
                 val dl = L - base
                 base += dl * (1 - exp(-(dl * dl) / 0.012f))          // base préservant les contours (moins de halos)
-                if (haze != null) {
-                    val d = p.dehaze / 100f; val hz = haze.at(x + .5f, y + .5f) * kp
+                if (haze != null && dhz != 0f) {
+                    val d = dhz / 100f; val hz = haze.at(x + .5f, y + .5f) * kp
                     val A = airlight * kp
                     if (d > 0) {
                         val tr = max(0.25f, 1 - 0.85f * d * hz / max(A, EPS))
@@ -264,35 +300,38 @@ object Develop {
                 var nb = base
                 nb += sh / 100f * 1.0f * bc * (1 - bc) * (1 - bc)
                 nb += hl / 100f * 0.2f * Tone.ss(0.45f, 1.0f, base)
-                nb += p.whites / 100f * 0.12f * Tone.ss(0.7f, 1.1f, base)
-                nb += p.blacks / 100f * 0.08f * (1 - Tone.ss(0f, 0.3f, base))
+                nb += whi / 100f * 0.12f * Tone.ss(0.7f, 1.1f, base)
+                nb += bla / 100f * 0.08f * (1 - Tone.ss(0f, 0.3f, base))
                 // Détail fin : accentuation (avec masquage des aplats) et réduction du bruit de luminance.
-                if (sharpGain > 0f || shp != 0f || p.nrLuma > 0f) {
+                if (sharpGain > 0f || shp != 0f || nrl > 0f) {
                     val gx = small[y * w + min(x + 1, w - 1)] - small[y * w + max(x - 1, 0)]
                     val gy = small[min(y + 1, h - 1) * w + x] - small[max(y - 1, 0) * w + x]
                     val edge = if (maskTh > 0f) Tone.ss(maskTh * 0.5f, maskTh * 1.5f, abs(gx) + abs(gy)) else 1f
-                    val nrW = p.nrLuma / 100f * (1 - Tone.ss(0.02f, 0.08f, abs(gx) + abs(gy)))
+                    val nrW = max(0f, nrl) / 100f * (1 - Tone.ss(0.02f, 0.08f, abs(gx) + abs(gy)))
                     fine *= max(0f, 1 + sharpGain * edge + shp / 100f * 1.2f - nrW)
                 }
                 val midW = (4 * bc * (1 - bc)).coerceIn(0f, 1f)
                 // Écriture en écarts : réglages neutres ⇒ image inchangée.
                 var Lt = L + (nb - base) + macro * (max(0f, 1 + cla / 100f * 1.1f * (0.4f + 0.6f * midW)) - 1) +
-                    meso * (max(0f, 1 + p.texture / 100f * 1.2f) - 1) + (fine - (L - sm))
+                    meso * (max(0f, 1 + tex / 100f * 1.2f) - 1) + (fine - (L - sm))
                 // Contraste en S autour du gris moyen.
                 if (con != 0f && Lt in 0f..1f) {
                     val cc = con / 100f; val piv = 0.42f
                     val d = Lt - piv; val span = if (d < 0) piv else 1 - piv
                     Lt += cc * 0.9f * d * (1 - abs(d) / span)
                 }
+                if (paramT != null && Lt in 0f..1f) Lt = Tone.lookup(paramT, Lt)
                 // Reporte la nouvelle luminance sur les trois composantes (teintes préservées).
                 val ratio = if (L > EPS) Lt / L else 0f
                 pr *= ratio; pg *= ratio; pb *= ratio
                 if (L <= EPS) { pr = Lt; pg = Lt; pb = Lt }
                 // TSL par couleur.
                 if (hslOn) { val o = Color3.hsl(pr, pg, pb, p.hsl, HUES); pr = o[0]; pg = o[1]; pb = o[2] }
-                // Vibrance et saturation.
+                // Vibrance et saturation (ou conversion noir et blanc avec mélange des couleurs).
                 val y2 = 0.2126f * pr + 0.7152f * pg + 0.0722f * pb
-                if (sat != 0f || p.vibrance != 0f) {
+                if (p.bw) {
+                    val o = Color3.bwMix(pr, pg, pb, y2, p.bwMix, HUES); pr = o; pg = o; pb = o
+                } else if (sat != 0f || p.vibrance != 0f) {
                     val mx = max(pr, max(pg, pb)); val mn = min(pr, min(pg, pb))
                     val s0 = if (mx > EPS) (mx - mn) / mx else 0f
                     val s = max(0f, 1 + sat / 100f + p.vibrance / 100f * (1 - s0) * 0.9f)
@@ -312,6 +351,7 @@ object Develop {
                     pr += (Tone.lookup(Tone.S2P, o[0]) - pr) * a; pg += (Tone.lookup(Tone.S2P, o[1]) - pg) * a; pb += (Tone.lookup(Tone.S2P, o[2]) - pb) * a
                 }
                 // Vignetage (sur le cadre final).
+                if (p.calShadowTint != 0f) pg += p.calShadowTint / 100f * -0.05f * (1 - Tone.ss(0f, 0.5f, y2))
                 if (vig != 0f) {
                     val dx = (x + .5f) / w * 2 - 1; val dy = (y + .5f) / h * 2 - 1
                     val v = Tone.ss(vMid, vMid + vFea, sqrt(dx * dx + dy * dy) / 1.4142f * 1.25f)
@@ -329,6 +369,8 @@ object Develop {
         if (p.masks.any { it.local.blur > 0f }) LensBlur.apply(out, masks, p)
         return out
     }
+
+    private fun bump(x: Float, c: Float): Float { val d = (x - c) / 0.25f; return if (abs(d) >= 1) 0f else (1 - d * d).let { it * it } }
 
     private fun percentile(a: FloatArray, q: Float): Float {
         val hist = IntArray(1024)
@@ -395,6 +437,15 @@ object Color3 {
         val ns = (s * (1 + ds / 100f * gate)).coerceIn(0f, 1f)
         val nv = max(0f, mx * (1 + dl / 100f * 0.45f * gate * s))
         return hsv2rgb(h + dh / 100f * 30f * gate, ns, nv)
+    }
+
+    /** Noir et blanc : luminance modulée par couleur (−100…+100 par bande), comme un filtre coloré argentique. */
+    fun bwMix(r: Float, g: Float, b: Float, y: Float, mix: FloatArray, hues: FloatArray): Float {
+        val mx = max(r, max(g, b)); val mn = min(r, min(g, b))
+        if (mx <= 1e-6f) return y
+        val s = (mx - mn) / mx; val w = tlsW.get(); bandWeights(hue(r, g, b), hues, w)
+        var k = 0f; for (i in 0 until 8) k += w[i] * mix[i]
+        return max(0f, y * (1 + k / 100f * 0.8f * s))
     }
 
     /** Teinte unitaire (écart au gris) pour l'étalonnage. */

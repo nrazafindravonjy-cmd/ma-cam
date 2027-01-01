@@ -86,6 +86,7 @@ class MaskRaster(private val m: Mask, private val grid: Grid) {
                         acc
                     }
                 }
+                m.map?.let { mp -> if (m.mapW > 0 && m.mapH > 0 && mp.size == m.mapW * m.mapH) value *= AutoMask.sample(mp, m.mapW, m.mapH, u, v) }
                 if (m.invert) value = 1 - value
                 g.v[gy * gw + gx] = value
             }
@@ -103,11 +104,12 @@ object Heal {
         for (s in p.spots) {
             val cx = (s.x - L) * sx; val cy = (s.y - T) * sy; val qx = (s.sx - L) * sx; val qy = (s.sy - T) * sy
             val r = max(2f, s.r * sx)
-            heal(img, cx, cy, qx, qy, r)
+            heal(img, cx, cy, qx, qy, r, s.clone)
         }
     }
 
-    fun heal(img: Img, cx: Float, cy: Float, qx: Float, qy: Float, r: Float) {
+    /** [clone] : copie exacte de la source (tampon) ; sinon la couleur est ajustée au voisinage (correction). */
+    fun heal(img: Img, cx: Float, cy: Float, qx: Float, qy: Float, r: Float, clone: Boolean = false) {
         val w = img.w; val h = img.h
         // Écart de couleur moyen entre les couronnes de la destination et de la source.
         val dm = DoubleArray(3); val sm = DoubleArray(3); var n = 0
@@ -119,7 +121,7 @@ object Heal {
             for (c in 0 until 3) { dm[c] += (a shr (16 - 8 * c)) and 0xFF; sm[c] += (b shr (16 - 8 * c)) and 0xFF }
             n++
         }
-        val off = IntArray(3) { if (n > 0) ((dm[it] - sm[it]) / n).toInt() else 0 }
+        val off = IntArray(3) { if (n > 0 && !clone) ((dm[it] - sm[it]) / n).toInt() else 0 }
         val copy = img.px.copyOf()
         for (dy in -ri..ri) for (dx in -ri..ri) {
             val x = (cx + dx).toInt(); val y = (cy + dy).toInt()

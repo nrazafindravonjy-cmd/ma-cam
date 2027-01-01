@@ -9,11 +9,13 @@ class Local {
     var temp = 0f; var tint = 0f; var saturation = 0f; var clarity = 0f; var sharpness = 0f
     /** Flou d'objectif 0…100 (arrière-plan flou par masque). */
     var blur = 0f
+    var whites = 0f; var blacks = 0f; var texture = 0f; var dehaze = 0f; var noise = 0f
 
     fun toJson() = JSONObject().apply {
         put("exposure", exposure); put("contrast", contrast); put("highlights", highlights); put("shadows", shadows)
         put("temp", temp); put("tint", tint); put("saturation", saturation); put("clarity", clarity)
         put("sharpness", sharpness); put("blur", blur)
+        put("whites", whites); put("blacks", blacks); put("texture", texture); put("dehaze", dehaze); put("noise", noise)
     }
 
     companion object {
@@ -22,6 +24,7 @@ class Local {
             exposure = f("exposure"); contrast = f("contrast"); highlights = f("highlights"); shadows = f("shadows")
             temp = f("temp"); tint = f("tint"); saturation = f("saturation"); clarity = f("clarity")
             sharpness = f("sharpness"); blur = f("blur")
+            whites = f("whites"); blacks = f("blacks"); texture = f("texture"); dehaze = f("dehaze"); noise = f("noise")
         }
     }
 }
@@ -41,6 +44,8 @@ class Mask(var type: Type = Type.RADIAL) {
     val strokes = ArrayList<FloatArray>()
     var lumaOn = false; var lumaMin = 0f; var lumaMax = 1f; var lumaSmooth = 0.1f
     var colorOn = false; var hue = 0f; var hueRange = 30f
+    /** Carte automatique (ciel, personnes) en basse définition sur le cadre redressé, valeurs 0…255. */
+    var map: ByteArray? = null; var mapW = 0; var mapH = 0
     var local = Local()
 
     fun toJson() = JSONObject().apply {
@@ -50,6 +55,7 @@ class Mask(var type: Type = Type.RADIAL) {
         put("lumaOn", lumaOn); put("lumaMin", lumaMin); put("lumaMax", lumaMax); put("lumaSmooth", lumaSmooth)
         put("colorOn", colorOn); put("hue", hue); put("hueRange", hueRange)
         put("local", local.toJson())
+        map?.let { put("map", java.util.Base64.getEncoder().encodeToString(it)); put("mapW", mapW); put("mapH", mapH) }
     }
 
     companion object {
@@ -61,13 +67,14 @@ class Mask(var type: Type = Type.RADIAL) {
             lumaOn = j.optBoolean("lumaOn"); lumaMin = f("lumaMin"); lumaMax = f("lumaMax", 1.0); lumaSmooth = f("lumaSmooth", .1)
             colorOn = j.optBoolean("colorOn"); hue = f("hue"); hueRange = f("hueRange", 30.0)
             j.optJSONObject("local")?.let { local = Local.fromJson(it) }
+            j.optString("map", "").takeIf { it.isNotEmpty() }?.let { map = java.util.Base64.getDecoder().decode(it); mapW = j.optInt("mapW"); mapH = j.optInt("mapH") }
         }
     }
 }
 
 /** Correction de tache : destination (x,y), source (sx,sy), rayon relatif à la largeur, coordonnées du cadre redressé. */
-class Spot(var x: Float, var y: Float, var sx: Float, var sy: Float, var r: Float) {
-    fun toJson() = JSONArray().put(x.toDouble()).put(y.toDouble()).put(sx.toDouble()).put(sy.toDouble()).put(r.toDouble())
+class Spot(var x: Float, var y: Float, var sx: Float, var sy: Float, var r: Float, var clone: Boolean = false) {
+    fun toJson() = JSONArray().put(x.toDouble()).put(y.toDouble()).put(sx.toDouble()).put(sy.toDouble()).put(r.toDouble()).put(clone)
 }
 
 /** Tous les réglages d'une retouche, non destructifs (la photo d'origine n'est jamais modifiée). */
@@ -98,6 +105,22 @@ class Params {
     var cropL = 0f; var cropT = 0f; var cropR = 1f; var cropB = 1f
     // Profil / table de couleurs (look, import .cube, correspondance de couleur).
     var lutName = ""; var lutSize = 0; var lut: FloatArray? = null; var lutAmount = 100f
+    // Transformation (perspective) : −100…+100.
+    var perspV = 0f; var perspH = 0f; var perspScale = 100f; var perspAspect = 0f; var perspX = 0f; var perspY = 0f
+    // Vignetage de l'objectif (correction, avant recadrage).
+    var lensVignette = 0f
+    // Noir et blanc : mélange des 8 couleurs.
+    var bw = false
+    val bwMix = FloatArray(8)
+    // Calibration : teinte des ombres, puis teinte et saturation des primaires R, V, B.
+    var calShadowTint = 0f
+    val calib = FloatArray(6)
+    // Courbe paramétrique : hautes lumières, clairs, foncés, ombres.
+    val paramCurve = FloatArray(4)
+    /** Yeux rouges : x, y, rayon (relatif à la largeur) dans le cadre redressé. */
+    val redEyes = ArrayList<FloatArray>()
+    /** Suppression d'objets (remplissage intelligent) : traits x, y, rayon. */
+    val removals = ArrayList<FloatArray>()
     val masks = ArrayList<Mask>()
     val spots = ArrayList<Spot>()
 
@@ -114,6 +137,11 @@ class Params {
         put("grade", JSONArray().apply { grade.forEach { put(it.toDouble()) } })
         put("lutName", lutName); put("lutSize", lutSize)
         lut?.let { l -> put("lut", java.util.Base64.getEncoder().encodeToString(java.nio.ByteBuffer.allocate(l.size * 4).apply { asFloatBuffer().put(l) }.array())) }
+        put("bw", bw)
+        fun arr(a: FloatArray) = JSONArray().apply { a.forEach { put(it.toDouble()) } }
+        put("bwMix", arr(bwMix)); put("calib", arr(calib)); put("paramCurve", arr(paramCurve))
+        put("redEyes", JSONArray().apply { redEyes.forEach { put(arr(it)) } })
+        put("removals", JSONArray().apply { removals.forEach { put(arr(it)) } })
         put("masks", JSONArray().apply { masks.forEach { put(it.toJson()) } })
         put("spots", JSONArray().apply { spots.forEach { put(it.toJson()) } })
     }
@@ -127,6 +155,8 @@ class Params {
         "distortion" to distortion, "defringe" to defringe, "vignette" to vignette, "vignetteMid" to vignetteMid,
         "vignetteFeather" to vignetteFeather, "grain" to grain, "grainSize" to grainSize, "angle" to angle,
         "cropL" to cropL, "cropT" to cropT, "cropR" to cropR, "cropB" to cropB, "lutAmount" to lutAmount,
+        "perspV" to perspV, "perspH" to perspH, "perspScale" to perspScale, "perspAspect" to perspAspect, "perspX" to perspX,
+        "perspY" to perspY, "lensVignette" to lensVignette, "calShadowTint" to calShadowTint,
     )
 
     fun setScalar(k: String, v: Float) {
@@ -139,15 +169,18 @@ class Params {
             "distortion" -> distortion = v; "defringe" -> defringe = v; "vignette" -> vignette = v; "vignetteMid" -> vignetteMid = v
             "vignetteFeather" -> vignetteFeather = v; "grain" -> grain = v; "grainSize" -> grainSize = v; "angle" -> angle = v
             "cropL" -> cropL = v; "cropT" -> cropT = v; "cropR" -> cropR = v; "cropB" -> cropB = v; "lutAmount" -> lutAmount = v
+            "perspV" -> perspV = v; "perspH" -> perspH = v; "perspScale" -> perspScale = v; "perspAspect" -> perspAspect = v
+            "perspX" -> perspX = v; "perspY" -> perspY = v; "lensVignette" -> lensVignette = v; "calShadowTint" -> calShadowTint = v
         }
     }
 
     /** Copie les réglages globaux (sans géométrie, masques ni taches) : « coller les réglages » sur une autre photo. */
     fun pasteLook(from: Params) {
-        val geo = setOf("angle", "cropL", "cropT", "cropR", "cropB")
+        val geo = setOf("angle", "cropL", "cropT", "cropR", "cropB", "perspV", "perspH", "perspScale", "perspAspect", "perspX", "perspY")
         from.scalars().forEach { (k, v) -> if (k !in geo) setScalar(k, v) }
         for (i in 0 until 4) { curves[i].clear(); curves[i].addAll(from.curves[i]) }
         from.hsl.copyInto(hsl); from.grade.copyInto(grade)
+        bw = from.bw; from.bwMix.copyInto(bwMix); from.calib.copyInto(calib); from.paramCurve.copyInto(paramCurve)
         lutName = from.lutName; lutSize = from.lutSize; lut = from.lut?.copyOf()
     }
 
@@ -168,10 +201,15 @@ class Params {
                 val fb = java.nio.ByteBuffer.wrap(java.util.Base64.getDecoder().decode(s)).asFloatBuffer()
                 lut = FloatArray(fb.remaining()).also { fb.get(it) }
             }
+            bw = j.optBoolean("bw")
+            fun fill(k: String, a: FloatArray) { j.optJSONArray(k)?.let { x -> for (i in 0 until minOf(a.size, x.length())) a[i] = x.getDouble(i).toFloat() } }
+            fill("bwMix", bwMix); fill("calib", calib); fill("paramCurve", paramCurve)
+            fun list(k: String, out: ArrayList<FloatArray>) { j.optJSONArray(k)?.let { a -> for (i in 0 until a.length()) a.getJSONArray(i).let { s -> out += FloatArray(s.length()) { s.getDouble(it).toFloat() } } } }
+            list("redEyes", redEyes); list("removals", removals)
             j.optJSONArray("masks")?.let { a -> for (i in 0 until a.length()) masks += Mask.fromJson(a.getJSONObject(i)) }
             j.optJSONArray("spots")?.let { a ->
                 for (i in 0 until a.length()) a.getJSONArray(i).let { s ->
-                    spots += Spot(s.getDouble(0).toFloat(), s.getDouble(1).toFloat(), s.getDouble(2).toFloat(), s.getDouble(3).toFloat(), s.getDouble(4).toFloat())
+                    spots += Spot(s.getDouble(0).toFloat(), s.getDouble(1).toFloat(), s.getDouble(2).toFloat(), s.getDouble(3).toFloat(), s.getDouble(4).toFloat(), s.optBoolean(5))
                 }
             }
         }

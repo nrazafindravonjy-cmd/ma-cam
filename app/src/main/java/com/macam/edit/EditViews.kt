@@ -28,15 +28,31 @@ class EditCanvas(ctx: Context, private val host: Host) : View(ctx) {
         fun brushSize(): Float
         fun brushErase(): Boolean
         fun cropAspect(): Float
+        fun onZoom(zoom: Float) {}
     }
 
-    enum class Tool { NONE, CROP, MASK, SPOT, PICK }
+    enum class Tool { NONE, CROP, MASK, SPOT, PICK, REMOVE }
 
     var image: Bitmap? = null; set(v) { field = v; invalidate() }
     var original: Bitmap? = null
     var histogram: Array<IntArray>? = null; set(v) { field = v; invalidate() }
     var showHistogram = true
     private var showOriginal = false
+    var zoom = 1f; private set
+    private var panX = 0f; private var panY = 0f
+    private var pinching = false
+    private val scaler = android.view.ScaleGestureDetector(ctx, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(g: android.view.ScaleGestureDetector): Boolean { pinching = true; removeCallbacks(longPress); return true }
+        override fun onScale(g: android.view.ScaleGestureDetector): Boolean {
+            val nz = (zoom * g.scaleFactor).coerceIn(1f, 8f); val k = nz / zoom
+            panX = (panX - (g.focusX - width / 2f)) * k + (g.focusX - width / 2f)
+            panY = (panY - (g.focusY - height / 2f)) * k + (g.focusY - height / 2f)
+            zoom = nz; invalidate(); return true
+        }
+        override fun onScaleEnd(g: android.view.ScaleGestureDetector) { host.onZoom(zoom) }
+    })
+    private var lastTapTime = 0L
+    fun resetZoom() { zoom = 1f; panX = 0f; panY = 0f; invalidate() }
     private val dst = RectF()
     private val d = ctx.resources.displayMetrics.density
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -50,15 +66,23 @@ class EditCanvas(ctx: Context, private val host: Host) : View(ctx) {
     override fun onDraw(c: Canvas) {
         c.drawColor(0xFF0A0B0D.toInt())
         val b = (if (showOriginal) original else image) ?: return
-        val s = min((width - 16 * d) / b.width, (height - 16 * d) / b.height)
+        val s = min((width - 16 * d) / b.width, (height - 16 * d) / b.height) * zoom
         val w = b.width * s; val h = b.height * s
-        dst.set((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
+        // Recentrage : l'image zoomée ne laisse pas de bord vide inutile.
+        panX = if (w <= width) 0f else panX.coerceIn(-(w - width) / 2, (w - width) / 2)
+        panY = if (h <= height) 0f else panY.coerceIn(-(h - height) / 2, (h - height) / 2)
+        dst.set((width - w) / 2 + panX, (height - h) / 2 + panY, (width + w) / 2 + panX, (height + h) / 2 + panY)
+        c.save(); c.clipRect(0f, 0f, width.toFloat(), height.toFloat())
         c.drawBitmap(b, null, dst, bmpPaint)
-        if (showOriginal) { c.drawText("Avant", dst.left + 8 * d, dst.top + 18 * d, label); return }
+        c.restore()
+        if (zoom > 1.01f) c.drawText("${(zoom * 100).toInt()} %", 12 * d, height - 12 * d, label)
+        if (showOriginal) { c.drawText("Avant", 12 * d, 20 * d, label); return }
         val p = host.params
         when (host.tool) {
             Tool.CROP -> drawCrop(c, p)
             Tool.MASK -> host.selectedMask?.let { c.save(); c.clipRect(dst); drawMask(c, it); c.restore() }
+            Tool.REMOVE -> { val ov = Paint().apply { color = 0x66FF3B30 }
+                p.removals.forEach { s -> val (x, y) = toScreen(s[0], s[1]); c.drawCircle(x, y, s[2] * frameW(), ov) } }
             Tool.SPOT -> p.spots.forEach { sp ->
                 val (x, y) = toScreen(sp.x, sp.y); val (qx, qy) = toScreen(sp.sx, sp.sy); val r = sp.r * frameW()
                 c.drawCircle(x, y, r, line); c.drawCircle(qx, qy, r, line.apply { pathEffect = DashPathEffect(floatArrayOf(6 * d, 4 * d), 0f) })
@@ -151,24 +175,38 @@ class EditCanvas(ctx: Context, private val host: Host) : View(ctx) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        val p = host.params
+        scaler.onTouchEvent(e)
+        if (e.pointerCount > 1 || scaler.isInProgress) { drag = -1; moved = true; removeCallbacks(longPress); return true }
+        if (pinching) { if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) pinching = false; return true }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; moved = false
                 drag = pickHandle(e.x, e.y)
                 if (host.tool == Tool.MASK && host.selectedMask?.type == Mask.Type.BRUSH) { paint(e.x, e.y); drag = 99 }
+                if (host.tool == Tool.REMOVE) { paintRemoval(e.x, e.y); drag = 98 }
                 if (drag < 0) postDelayed(longPress, 350)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (hypot(e.x - downX, e.y - downY) > 8 * d) { moved = true; removeCallbacks(longPress) }
-                if (drag >= 0) { moveHandle(e.x, e.y); host.onEdited(false) }
+                if (drag >= 0) { moveHandle(e.x, e.y); if (drag != 98) host.onEdited(false) }
+                else if (moved && zoom > 1.01f) { panX += e.x - lastX; panY += e.y - lastY }
                 lastX = e.x; lastY = e.y
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress)
                 if (showOriginal) { showOriginal = false; invalidate(); return true }
                 if (drag >= 0) host.onEdited(true)
-                else if (!moved && e.actionMasked == MotionEvent.ACTION_UP && dst.contains(e.x, e.y)) { val (u, v) = toNorm(e.x, e.y); host.onTapImage(u, v) }
+                else if (!moved && e.actionMasked == MotionEvent.ACTION_UP) {
+                    val now = System.currentTimeMillis()
+                    // Double toucher (sans outil actif) : zoom ×3 sur le point touché, ou retour à l'image entière.
+                    if (host.tool == Tool.NONE && now - lastTapTime < 300) {
+                        if (zoom > 1.01f) resetZoom() else { zoom = 3f; panX = (width / 2f - e.x) * 3; panY = (height / 2f - e.y) * 3 }
+                        host.onZoom(zoom); lastTapTime = 0
+                    } else {
+                        lastTapTime = now
+                        if (dst.contains(e.x, e.y)) { val (u, v) = toNorm(e.x, e.y); host.onTapImage(u, v) }
+                    }
+                }
                 drag = -1
             }
         }
@@ -198,6 +236,11 @@ class EditCanvas(ctx: Context, private val host: Host) : View(ctx) {
         return -1
     }
 
+    private fun paintRemoval(x: Float, y: Float) {
+        val (u, v) = toNorm(x, y)
+        host.params.removals += floatArrayOf(u, v, host.brushSize())
+    }
+
     private fun paint(x: Float, y: Float) {
         val m = host.selectedMask ?: return
         val (u, v) = toNorm(x, y)
@@ -225,6 +268,7 @@ class EditCanvas(ctx: Context, private val host: Host) : View(ctx) {
             20 -> host.selectedMask?.let { it.x0 = u; it.y0 = v }
             21 -> host.selectedMask?.let { it.x1 = u; it.y1 = v }
             99 -> paint(x, y)
+            98 -> paintRemoval(x, y)
         }
     }
 
