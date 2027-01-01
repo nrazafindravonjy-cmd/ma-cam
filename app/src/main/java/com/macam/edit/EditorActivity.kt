@@ -34,8 +34,8 @@ import kotlin.math.roundToInt
 class EditorActivity : Activity(), EditCanvas.Host {
 
     private val Int.dp get() = (this * resources.displayMetrics.density).toInt()
-    private val accent = 0xFF7FE8D6.toInt()
-    private val accentInk = 0xFF0B1F1C.toInt()
+    private val accent = com.macam.ui.Theme.ORANGE
+    private val accentInk = com.macam.ui.Theme.ON_ORANGE
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val gen = AtomicInteger()
@@ -67,7 +67,7 @@ class EditorActivity : Activity(), EditCanvas.Host {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        window.statusBarColor = Color.BLACK; window.navigationBarColor = Color.BLACK
+        @Suppress("DEPRECATION") run { window.statusBarColor = Color.BLACK; window.navigationBarColor = Color.BLACK }
         buildUi()
         val uri = intent.data ?: intent.getParcelableExtra(Intent.EXTRA_STREAM)
         if (uri != null) open(uri) else pick(REQ_OPEN, "image/*")
@@ -77,7 +77,7 @@ class EditorActivity : Activity(), EditCanvas.Host {
 
     // ------------------------------------------------------------------ interface
 
-    private fun glass(r: Int, fill: Int = 0x1FFFFFFF) = GradientDrawable().apply { cornerRadius = r.dp.toFloat(); setColor(fill); setStroke(1.dp, 0x3DFFFFFF) }
+    private fun glass(r: Int, fill: Int = 0x1FFFFFFF) = GradientDrawable().apply { cornerRadius = r.dp.toFloat(); setColor(if (fill == 0x1FFFFFFF) 0xFF1C1C1E.toInt() else fill) }
 
     private fun chip(label: String, on: Boolean = false, click: () -> Unit) = Button(this).apply {
         text = label; isAllCaps = false; textSize = 13f
@@ -94,13 +94,13 @@ class EditorActivity : Activity(), EditCanvas.Host {
     private fun text(s: String, size: Float = 12f, color: Int = 0xB3FFFFFF.toInt()) = TextView(this).apply { text = s; textSize = size; setTextColor(color) }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF0A0B0D.toInt()) }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(com.macam.ui.Theme.BG) }
         val top = row().apply { setPadding(6.dp, 6.dp, 6.dp, 0) }
-        top.addView(chip("Fermer") { finish() })
+        top.addView(chip("Fermer") { finish() }.apply { background = null; setTextColor(com.macam.ui.Theme.TEXT_2) })
         top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        top.addView(chip("↶") { undo() }.apply { contentDescription = "Annuler"; textSize = 20f })
-        top.addView(chip("↷") { redo() }.apply { contentDescription = "Rétablir"; textSize = 20f })
-        top.addView(chip("Exporter", true) { exportDialog() })
+        top.addView(chip("↶") { undo() }.apply { contentDescription = "Annuler"; textSize = 20f; background = null })
+        top.addView(chip("↷") { redo() }.apply { contentDescription = "Rétablir"; textSize = 20f; background = null })
+        top.addView(chip("Exporter", true) { exportDialog() }.apply { background = com.macam.ui.Theme.primary(16.dp.toFloat()) })
         root.addView(top)
         canvas = EditCanvas(this, this)
         val frame = FrameLayout(this)
@@ -216,7 +216,9 @@ class EditorActivity : Activity(), EditCanvas.Host {
         val value = text("", 13f, accent)
         head.addView(lbl, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)); head.addView(value)
         val steps = ((max - min) / step).roundToInt()
-        val sb = SeekBar(this).apply { this.max = steps; progress = ((get() - min) / step).roundToInt() }
+        val sb = SeekBar(this).apply { this.max = steps; progress = ((get() - min) / step).roundToInt(); com.macam.ui.Theme.tint(this)
+            // Curseur centré (−/+) : rail seul, sans remplissage depuis la gauche.
+            if (min < 0f) progressTintList = android.content.res.ColorStateList.valueOf(com.macam.ui.Theme.TRACK) }
         fun fmt(v: Float) = if (step < 1f) (if (min < 0) "%+.2f" else "%.1f").format(v) else if (min < 0) "%+d".format(v.roundToInt()) else "${v.roundToInt()}"
         value.text = fmt(get())
         val def = if (min < 0f) 0f else get().takeIf { name in setOf("Milieu", "Contour progressif", "Détail") } ?: 0f
@@ -353,7 +355,7 @@ class EditorActivity : Activity(), EditCanvas.Host {
                 addMask(Mask(Mask.Type.ALL).apply { name = "Couleur"; colorOn = true; hue = hueAt(u, v) }) } })
         }))
         val m = selectedMask ?: return run { panel.addView(text("Ajoutez un masque, puis déplacez ses poignées sur l'image.", 13f)) }
-        panel.addView(row().apply {
+        panel.addView(hscroll(row().apply {
             addView(chip(if (m.invert) "Inversé ✓" else "Inverser") { commitAfter { m.invert = !m.invert } })
             if (m.type == Mask.Type.BRUSH) {
                 addView(chip("Peindre", !erase) { erase = false; showTab(tab) }); addView(chip("Gommer", erase) { erase = true; showTab(tab) })
@@ -361,7 +363,7 @@ class EditorActivity : Activity(), EditCanvas.Host {
             addView(chip(if (showMaskOverlay) "Voir ✓" else "Voir le masque", showMaskOverlay) { showMaskOverlay = !showMaskOverlay; showTab(tab); render(true) })
             addView(chip("Dupliquer") { addMask(Mask.fromJson(m.toJson()).apply { name = m.name + " (copie)" }) })
             addView(chip("Supprimer") { commitAfter { params.masks.remove(m); selectedMask = null } })
-        })
+        }))
         if (m.type == Mask.Type.BRUSH) slider("Taille du pinceau", 0.5f, 20f, 0.5f, { brush * 100 }, commit = false) { brush = it / 100f }
         if (m.type != Mask.Type.ALL) slider("Contour progressif", 0f, 100f, 1f, { m.feather }) { m.feather = it }
         if (m.lumaOn) { slider("Luminance min.", 0f, 100f, 1f, { m.lumaMin * 100 }) { m.lumaMin = it / 100f }

@@ -23,8 +23,8 @@ import android.widget.*
 class StudioActivity : Activity() {
 
     private val Int.dp get() = (this * resources.displayMetrics.density).toInt()
-    private val accent = 0xFF7FE8D6.toInt()
-    private val accentInk = 0xFF0B1F1C.toInt()
+    private val accent = com.macam.ui.Theme.ORANGE
+    private val accentInk = com.macam.ui.Theme.ON_ORANGE
 
     private var video: Uri? = null
     private var videoName = ""
@@ -59,7 +59,7 @@ class StudioActivity : Activity() {
     // ------------------------------------------------------------------ interface
 
     private fun glass(r: Int, fill: Int = 0x1FFFFFFF) = GradientDrawable().apply {
-        cornerRadius = r.dp.toFloat(); setColor(fill); setStroke(1.dp, 0x3DFFFFFF)
+        cornerRadius = r.dp.toFloat(); setColor(if (fill == 0x1FFFFFFF) 0xFF1C1C1E.toInt() else fill)
     }
 
     private fun chip(label: String, on: Boolean, click: () -> Unit) = Button(this).apply {
@@ -90,13 +90,13 @@ class StudioActivity : Activity() {
         go = Button(this).apply {
             text = "Traiter la vidéo"; isAllCaps = false; textSize = 16f; stateListAnimator = null
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            background = glass(26, accent); setTextColor(accentInk)
+            background = com.macam.ui.Theme.primary(26.dp.toFloat()); setTextColor(accentInk)
             setOnClickListener { if (studio == null) run() else studio?.cancelled = true }
         }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(20.dp, 20.dp, 20.dp, 20.dp)
-            background = glass(30, 0x26FFFFFF)
+            background = glass(24, 0xFF0F0F11.toInt())
             addView(title); addView(gyroInfo)
             pickBtn = chip("Choisir une vidéo", false) { pickVideo() }.apply { layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, 40.dp).apply { topMargin = 10.dp } }
             addView(pickBtn)
@@ -110,7 +110,7 @@ class StudioActivity : Activity() {
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF1B1F24.toInt(), 0xFF070809.toInt()))
+            setBackgroundColor(com.macam.ui.Theme.BG)
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(14.dp, 18.dp, 14.dp, 24.dp)
                 addView(TextView(context).apply { text = "ATELIER"; textSize = 12f; letterSpacing = 0.2f; setTextColor(accent); setPadding(6.dp, 0, 0, 10.dp) })
@@ -122,7 +122,7 @@ class StudioActivity : Activity() {
                 addView(LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(20.dp, 18.dp, 20.dp, 18.dp)
-                    background = glass(30, 0x26FFFFFF)
+                    background = glass(24, 0xFF0F0F11.toInt())
                     addView(TextView(context).apply {
                         text = "Plusieurs téléphones, même scène (iPhone compris) : Ma Cam aligne les vidéos sur leur son, " +
                             "puis exporte des copies qui commencent au même instant, à l'image près."

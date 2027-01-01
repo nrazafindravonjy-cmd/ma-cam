@@ -59,12 +59,12 @@ class EditCanvas(ctx: Context, private val host: Host) : View(ctx) {
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d; color = Color.WHITE }
     private val shade = Paint().apply { color = 0x99000000.toInt() }
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-    private val accent = 0xFF7FE8D6.toInt()
+    private val accent = com.macam.ui.Theme.ORANGE
     private val hPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 12 * d; setShadowLayer(3 * d, 0f, 0f, Color.BLACK) }
 
     override fun onDraw(c: Canvas) {
-        c.drawColor(0xFF0A0B0D.toInt())
+        c.drawColor(com.macam.ui.Theme.BG)
         val b = (if (showOriginal) original else image) ?: return
         val s = min((width - 16 * d) / b.width, (height - 16 * d) / b.height) * zoom
         val w = b.width * s; val h = b.height * s
@@ -95,14 +95,14 @@ class EditCanvas(ctx: Context, private val host: Host) : View(ctx) {
 
     private fun drawHistogram(c: Canvas, hs: Array<IntArray>) {
         val hw = 120 * d; val hh = 56 * d; val x0 = dst.right - hw - 8 * d; val y0 = dst.top + 8 * d
-        c.drawRoundRect(x0, y0, x0 + hw, y0 + hh, 8 * d, 8 * d, shade)
+        c.drawRoundRect(x0, y0, x0 + hw, y0 + hh, 8 * d, 8 * d, Paint().apply { color = 0x73000000 })
         val mx = hs.take(3).maxOf { a -> a.drop(2).take(252).maxOrNull() ?: 1 }.coerceAtLeast(1)
-        val colors = intArrayOf(0x99FF5050.toInt(), 0x9950FF70.toInt(), 0x995090FF.toInt())
+        val colors = intArrayOf(0x73FF5A4F, 0x7350E070, 0x735090FF)
         for (k in 0 until 3) {
             val path = Path().apply { moveTo(x0, y0 + hh) }
             for (i in 0 until 256) path.lineTo(x0 + i / 255f * hw, y0 + hh - min(1f, hs[k][i].toFloat() / mx) * (hh - 6 * d))
             path.lineTo(x0 + hw, y0 + hh); path.close()
-            hPaint.color = colors[k]; hPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+            hPaint.color = colors[k]
             c.drawPath(path, hPaint)
         }
         hPaint.xfermode = null

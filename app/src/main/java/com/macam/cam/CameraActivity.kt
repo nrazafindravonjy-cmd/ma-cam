@@ -345,8 +345,8 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
 
     private val Int.dp get() = (this * resources.displayMetrics.density).toInt()
     /** Accent « menthe glacée » : la signature visuelle de Ma Cam. */
-    private val accent = 0xFF7FE8D6.toInt()
-    private val accentInk = 0xFF0B1F1C.toInt()
+    private val accent = com.macam.ui.Theme.ORANGE
+    private val accentInk = com.macam.ui.Theme.ON_ORANGE
     private var settingsOpen = false
     private lateinit var gearBtn: Button
     private lateinit var panelGlass: GlassView
@@ -376,12 +376,10 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
     private val blurHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     /** Panneau translucide : voile clair + liseré lumineux, comme une plaque de verre sur l'aperçu. */
-    private fun glass(radiusDp: Int, fill: Int = 0x1FFFFFFF, stroke: Int = 0x3DFFFFFF, topOnly: Boolean = false) =
+    private fun glass(radiusDp: Int, fill: Int = 0x59000000, stroke: Int = 0x3DFFFFFF, topOnly: Boolean = false) =
         GradientDrawable().apply {
-            // Verre de pastille : un léger dégradé vertical imite la lumière qui glisse sur la surface.
-            orientation = GradientDrawable.Orientation.TOP_BOTTOM
-            colors = intArrayOf(lighten(fill), fill)
-            setStroke(1.dp, stroke)
+            // Pastille épurée : aplat sans bordure ni reflet (paramètre stroke conservé pour compatibilité).
+            setColor(fill)
             val r = radiusDp.dp.toFloat()
             if (topOnly) cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) else cornerRadius = r
         }
@@ -506,7 +504,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             contentDescription = "Réglages"; stateListAnimator = null; text = ""
             val d = getDrawable(R.drawable.ic_tune)!!.mutate().apply { setBounds(0, 0, 22.dp, 22.dp) }
             setCompoundDrawablesRelative(d, null, null, null); setPadding(11.dp, 0, 0, 0)
-            background = glass(23)
+            background = null
             tooltipText = "Réglages (appui long : diagnostic)"
             setOnLongClickListener { startActivity(Intent(this@CameraActivity, DiagnosticActivity::class.java)); true }
             setOnClickListener {
@@ -518,7 +516,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         // Vignette de la dernière capture (convention des applis photo) : un toucher l'ouvre.
         thumb = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = glass(23); clipToOutline = true
+            background = glass(23, fill = 0xFF1C1C1E.toInt()); clipToOutline = true
             outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(v: View, o: android.graphics.Outline) { o.setOval(0, 0, v.width, v.height) }
             }
@@ -538,8 +536,8 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         flipBtn = Button(this).apply {
             contentDescription = "Changer de caméra"; tooltipText = "Caméra avant / arrière"; stateListAnimator = null; text = ""
             val d = getDrawable(R.drawable.ic_flip)!!.mutate().apply { setBounds(0, 0, 22.dp, 22.dp) }
-            setCompoundDrawablesRelative(d, null, null, null); setPadding(11.dp, 0, 0, 0)
-            background = glass(23)
+            setCompoundDrawablesRelative(d, null, null, null); setPadding(12.dp, 0, 0, 0)
+            background = glass(23, fill = 0xFF1C1C1E.toInt())
             setOnClickListener { flipCamera() }
         }
         val shutterRow = LinearLayout(this).apply {
@@ -561,7 +559,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             addView(tabRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { gravity = Gravity.CENTER_HORIZONTAL })
         }
         // Panneau de commandes sous le viseur, sur fond sombre (il ne recouvre plus l'image en photo).
-        panelGlass = GlassView(this, 28.dp.toFloat(), tint = 0xB30A0C0E.toInt()).apply { addView(content) }
+        panelGlass = GlassView(this, 0f, tint = com.macam.ui.Theme.BG, plain = true).apply { addView(content) }
         lensFloat = scroll(lensRow)
         // Traitement visible en haut à droite et changeable d'un toucher (Xiaomi ↔ Ma Cam ↔ téléphone).
         engineBtn.apply {
@@ -575,8 +573,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             visibility = View.GONE; contentDescription = "Stabilité"
         }
         // L'info prend la largeur de son texte (elle s'étirait et passait sous le bouton réglages).
-        infoGlass = GlassView(this, 19.dp.toFloat(), tint = 0x40101418).apply {
-            elevation = 4.dp.toFloat(); addView(info, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        infoGlass = GlassView(this, 14.dp.toFloat(), tint = 0, plain = true).apply { addView(info, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
         info.maxLines = 1; info.ellipsize = android.text.TextUtils.TruncateAt.END
         Backdrop.source = surfaceView
@@ -584,7 +581,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
 
         setContentView(FrameLayout(this).apply {
             fitsSystemWindows = true
-            setBackgroundColor(0xFF050607.toInt())
+            setBackgroundColor(com.macam.ui.Theme.BG)
             addView(surfaceView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
             addView(this@CameraActivity.overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
             addView(flash, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -593,7 +590,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             // Barre du haut : réglages à gauche, info au centre, traitement à droite — rien ne se chevauche.
             addView(infoGlass, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
                 topMargin = 10.dp; marginStart = 70.dp; marginEnd = 70.dp })
-            addView(panelGlass, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(8.dp, 0, 8.dp, 8.dp) })
+            addView(panelGlass, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
             addView(lensFloat, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
             addView(gearBtn, FrameLayout.LayoutParams(44.dp, 44.dp, Gravity.TOP or Gravity.START).apply { setMargins(12.dp, 8.dp, 0, 0) })
             addView(engineBtn)
@@ -845,12 +842,12 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         if (!::recordBtn.isInitialized) return
         val video = tab == Tab.VIDEO
         val rec = cam?.recording == true
-        val ring = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x22FFFFFF); setStroke(4.dp, Color.WHITE) }
+        val ring = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0); setStroke(3.dp, Color.WHITE) }
         val core = GradientDrawable().apply {
             if (rec) { shape = GradientDrawable.RECTANGLE; cornerRadius = 6.dp.toFloat() } else shape = GradientDrawable.OVAL
             setColor(if (video) 0xFFFF3B30.toInt() else Color.WHITE)
         }
-        val inset = if (rec) 24.dp else 9.dp
+        val inset = if (rec) 24.dp else 7.dp
         val layers = mutableListOf<android.graphics.drawable.Drawable>(ring, core)
         if (!video && progress >= 0f) layers += ProgressArc(progress, accent, 4.dp.toFloat())
         recordBtn.background = android.graphics.drawable.LayerDrawable(layers.toTypedArray()).apply {
@@ -878,7 +875,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
     private fun chip(label: String, icon: Int? = null, onClick: () -> Unit) = Button(this).apply {
         text = label; isAllCaps = false; textSize = 12f; setTextColor(Color.WHITE)
         typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-        background = glass(18)
+        background = glass(18, fill = 0xFF1C1C1E.toInt())
         stateListAnimator = null
         minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
         setPadding(12.dp, 0, 14.dp, 0)
@@ -897,15 +894,15 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
     private fun styleTab(b: Button, on: Boolean) {
         b.background = if (on) GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE; setColor(0); cornerRadius = 0f
-        }.let { line -> android.graphics.drawable.LayerDrawable(arrayOf(line, GradientDrawable().apply { setColor(accent); cornerRadius = 2.dp.toFloat() }))
-            .apply { setLayerGravity(1, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL); setLayerSize(1, 18.dp, 3.dp); setLayerInsetBottom(1, 4.dp) } }
+        }.let { line -> android.graphics.drawable.LayerDrawable(arrayOf(line, GradientDrawable().apply { setColor(accent); shape = GradientDrawable.OVAL }))
+            .apply { setLayerGravity(1, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL); setLayerSize(1, 5.dp, 5.dp); setLayerInsetBottom(1, 2.dp) } }
             else null
-        b.setTextColor(if (on) accent else 0xB3FFFFFF.toInt())
+        b.setTextColor(if (on) accent else com.macam.ui.Theme.TEXT_2)
         b.typeface = android.graphics.Typeface.create("sans-serif-medium", if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
     }
 
     private fun Button.selected(on: Boolean) {
-        background = if (on) glass(18, fill = accent, stroke = 0x66FFFFFF) else glass(18)
+        background = if (on) glass(18, fill = accent) else glass(18, fill = if (tag == "lens") 0x66000000 else 0xFF1C1C1E.toInt())
         val fg = if (on) accentInk else Color.WHITE
         setTextColor(fg)
         compoundDrawablesRelative[0]?.setTint(fg)
@@ -916,7 +913,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         this.min = min; this.max = max
         progressTintList = android.content.res.ColorStateList.valueOf(accent)
         thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-        progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x55FFFFFF)
+        progressBackgroundTintList = android.content.res.ColorStateList.valueOf(com.macam.ui.Theme.TRACK)
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) { if (fromUser) onChange(p) }
             override fun onStartTrackingTouch(s: SeekBar) {}
@@ -1008,7 +1005,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
     private fun lensChip(label: String, onClick: () -> Unit) = chip(label, null, onClick).apply {
         setPadding(0, 0, 0, 0); textSize = 11f
         layoutParams = LinearLayout.LayoutParams(44.dp, 44.dp).apply { setMargins(5.dp, 2.dp, 5.dp, 2.dp) }
-        background = glass(22)
+        background = glass(22, fill = 0x66000000); tag = "lens"
         rotation = iconRotation
     }
 
@@ -1046,7 +1043,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
         }
         if (photo == null) { setBusy(false); engineBtn.visibility = View.GONE }
         // Enregistrement : l'info devient rouge, visible d'un coup d'œil.
-        infoGlass.tint = if (cam?.recording == true) 0xB3C62828.toInt() else 0x40101418
+        infoGlass.tint = if (cam?.recording == true) 0xE6E5392B.toInt() else 0
         val c = cam ?: run { setStabilityMeter(false); return }
         setStabilityMeter(c.settings.gyroLog)
         clapBtn.selected(c.settings.syncClap)

@@ -74,7 +74,7 @@ object Backdrop {
  * Panneau de verre dépoli : flou réel de l'aperçu situé derrière, voile teinté, reflet diagonal
  * et liseré lumineux plus marqué sur le bord supérieur.
  */
-class GlassView(ctx: Context, private val radiusPx: Float, tint: Int = 0x52101418) : FrameLayout(ctx) {
+class GlassView(ctx: Context, private val radiusPx: Float, tint: Int = 0x52101418, private val plain: Boolean = false) : FrameLayout(ctx) {
 
     /** Teinte du verre (modifiable, ex. rouge pendant l'enregistrement). */
     var tint: Int = tint
@@ -93,7 +93,7 @@ class GlassView(ctx: Context, private val radiusPx: Float, tint: Int = 0x5210141
         setWillNotDraw(false)
         clipToOutline = false
         // Ombre douce : le panneau « flotte » au-dessus de l'image.
-        elevation = 10 * density
+        elevation = if (plain) 0f else 10 * density
         outlineProvider = object : android.view.ViewOutlineProvider() {
             override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, radiusPx) }
         }
@@ -120,12 +120,13 @@ class GlassView(ctx: Context, private val radiusPx: Float, tint: Int = 0x5210141
         canvas.clipPath(path)
         val bmp = Backdrop.bitmap
         val s = Backdrop.source
-        if (bmp != null && s != null && s.width > 0) {
+        if (!plain && bmp != null && s != null && s.width > 0) {
             getLocationInWindow(me); s.getLocationInWindow(src)
             val l = (src[0] - me[0]).toFloat(); val t = (src[1] - me[1]).toFloat()
             canvas.drawBitmap(bmp, null, RectF(l, t, l + s.width, t + s.height), bmpPaint)
         }
         canvas.drawRect(rect, tintPaint)
+        if (plain) { canvas.restore(); return }     // version épurée : voile seul, sans reflet ni liseré
         canvas.drawRect(rect, sheenPaint)
         canvas.restore()
         val inset = strokePaint.strokeWidth / 2
