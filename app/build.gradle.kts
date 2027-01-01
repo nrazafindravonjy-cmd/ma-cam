@@ -12,7 +12,6 @@ android {
         targetSdk = 36
         versionCode = 21
         versionName = "0.21"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild { cmake { arguments += "-DANDROID_ARM_NEON=TRUE" } }
     }
     ndkVersion = "27.1.12297006"
@@ -20,7 +19,33 @@ android {
         cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.31.6" }
     }
     buildTypes {
-        release { isMinifyEnabled = false }
+        release {
+            // R8 : retire le code et les ressources inutilisés (aucune fonction perdue ; règles dans proguard-rules.pro).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Signature de test en attendant votre clé de publication.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+    // Un APK par architecture (chacun complet pour son téléphone), plus un APK universel.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
+        }
+    }
+    packaging {
+        // Fichiers de données d'algorithmes post-quantiques de BouncyCastle, jamais utilisés par Ma Cam.
+        resources.excludes += listOf("org/bouncycastle/pqc/**", "META-INF/versions/9/OSGI-INF/**",
+            // Bibliothèques JNA pour Windows, macOS et AIX (inutilisables sur Android), apportées par C2PA.
+            "com/sun/jna/aix-*/**", "com/sun/jna/darwin-*/**", "com/sun/jna/win32-*/**")
+        // x86 32 bits : jamais livré par Ma Cam (apporté seulement par une dépendance).
+        jniLibs.excludes += "lib/x86/**"
+        // Bibliothèques natives compressées dans l'APK : fichier bien plus léger à télécharger et à partager.
+        jniLibs.useLegacyPackaging = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
