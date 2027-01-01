@@ -95,7 +95,7 @@ class EditCanvas(ctx: Context, private val host: Host) : View(ctx) {
 
     private fun drawHistogram(c: Canvas, hs: Array<IntArray>) {
         val hw = 120 * d; val hh = 56 * d; val x0 = dst.right - hw - 8 * d; val y0 = dst.top + 8 * d
-        c.drawRoundRect(x0, y0, x0 + hw, y0 + hh, 8 * d, 8 * d, Paint().apply { color = 0x73000000 })
+        c.drawRoundRect(x0, y0, x0 + hw, y0 + hh, 8 * d, 8 * d, Paint().apply { color = 0x40000000 })
         val mx = hs.take(3).maxOf { a -> a.drop(2).take(252).maxOrNull() ?: 1 }.coerceAtLeast(1)
         val colors = intArrayOf(0x73FF5A4F, 0x7350E070, 0x735090FF)
         for (k in 0 until 3) {

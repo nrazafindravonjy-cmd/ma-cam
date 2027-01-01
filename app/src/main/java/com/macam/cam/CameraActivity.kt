@@ -537,7 +537,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
             contentDescription = "Changer de caméra"; tooltipText = "Caméra avant / arrière"; stateListAnimator = null; text = ""
             val d = getDrawable(R.drawable.ic_flip)!!.mutate().apply { setBounds(0, 0, 22.dp, 22.dp) }
             setCompoundDrawablesRelative(d, null, null, null); setPadding(12.dp, 0, 0, 0)
-            background = glass(23, fill = 0xFF1C1C1E.toInt())
+            background = null
             setOnClickListener { flipCamera() }
         }
         val shutterRow = LinearLayout(this).apply {
@@ -875,10 +875,10 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
     private fun chip(label: String, icon: Int? = null, onClick: () -> Unit) = Button(this).apply {
         text = label; isAllCaps = false; textSize = 12f; setTextColor(Color.WHITE)
         typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-        background = glass(18, fill = 0xFF1C1C1E.toInt())
+        background = null            // épuré : texte et icône seuls, sans pastille
         stateListAnimator = null
         minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-        setPadding(12.dp, 0, 14.dp, 0)
+        setPadding(10.dp, 0, 10.dp, 0)
         icon?.let {
             val d = getDrawable(it)!!.mutate().apply { setBounds(0, 0, 18.dp, 18.dp) }
             setCompoundDrawablesRelative(d, null, null, null)
@@ -902,8 +902,8 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun Button.selected(on: Boolean) {
-        background = if (on) glass(18, fill = accent) else glass(18, fill = if (tag == "lens") 0x66000000 else 0xFF1C1C1E.toInt())
-        val fg = if (on) accentInk else Color.WHITE
+        background = null
+        val fg = if (on) accent else Color.WHITE
         setTextColor(fg)
         compoundDrawablesRelative[0]?.setTint(fg)
         alpha = if (isEnabled) 1f else 0.4f
@@ -1005,7 +1005,7 @@ class CameraActivity : Activity(), SurfaceHolder.Callback {
     private fun lensChip(label: String, onClick: () -> Unit) = chip(label, null, onClick).apply {
         setPadding(0, 0, 0, 0); textSize = 11f
         layoutParams = LinearLayout.LayoutParams(44.dp, 44.dp).apply { setMargins(5.dp, 2.dp, 5.dp, 2.dp) }
-        background = glass(22, fill = 0x66000000); tag = "lens"
+        background = null; tag = "lens"; setShadowLayer(6f, 0f, 0f, 0xCC000000.toInt())
         rotation = iconRotation
     }
 

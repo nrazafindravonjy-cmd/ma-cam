@@ -81,11 +81,13 @@ class EditorActivity : Activity(), EditCanvas.Host {
 
     private fun chip(label: String, on: Boolean = false, click: () -> Unit) = Button(this).apply {
         text = label; isAllCaps = false; textSize = 13f
-        setTextColor(if (on) accentInk else Color.WHITE)
-        background = glass(16, if (on) accent else 0x1FFFFFFF)
+        // Épuré : texte seul ; l'option active passe en orange et en gras.
+        setTextColor(if (on) accent else Color.WHITE)
+        typeface = Typeface.create("sans-serif-medium", if (on) Typeface.BOLD else Typeface.NORMAL)
+        background = null
         stateListAnimator = null; minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-        setPadding(14.dp, 0, 14.dp, 0)
-        layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, 38.dp).apply { setMargins(4.dp, 4.dp, 4.dp, 4.dp) }
+        setPadding(10.dp, 0, 10.dp, 0)
+        layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, 36.dp)
         setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); click() }
     }
 
@@ -100,7 +102,7 @@ class EditorActivity : Activity(), EditCanvas.Host {
         top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         top.addView(chip("↶") { undo() }.apply { contentDescription = "Annuler"; textSize = 20f; background = null })
         top.addView(chip("↷") { redo() }.apply { contentDescription = "Rétablir"; textSize = 20f; background = null })
-        top.addView(chip("Exporter", true) { exportDialog() }.apply { background = com.macam.ui.Theme.primary(16.dp.toFloat()) })
+        top.addView(chip("Exporter", true) { exportDialog() })
         root.addView(top)
         canvas = EditCanvas(this, this)
         val frame = FrameLayout(this)
@@ -112,7 +114,7 @@ class EditorActivity : Activity(), EditCanvas.Host {
         root.addView(frame, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         tabs = row().apply { setPadding(6.dp, 0, 6.dp, 0) }
         root.addView(hscroll(tabs))
-        panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(14.dp, 6.dp, 14.dp, 10.dp) }
+        panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16.dp, 2.dp, 16.dp, 8.dp) }
         root.addView(ScrollView(this).apply { addView(panel); isVerticalFadingEdgeEnabled = true }, LinearLayout.LayoutParams(MATCH_PARENT, 290.dp))
         setContentView(root)
         showTab(tab)
@@ -130,7 +132,8 @@ class EditorActivity : Activity(), EditCanvas.Host {
             text = name.uppercase(); textSize = 12f; isAllCaps = true; stateListAnimator = null; background = null
             setTextColor(if (name == t) accent else 0x99FFFFFF.toInt())
             typeface = Typeface.create("sans-serif-medium", if (name == t) Typeface.BOLD else Typeface.NORMAL)
-            minWidth = 0; minimumWidth = 0; setPadding(10.dp, 0, 10.dp, 0)
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0; setPadding(10.dp, 0, 10.dp, 0)
+            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, 40.dp)
             setOnClickListener { showTab(name) }
         }) }
         // Garde l'onglet actif visible dans la barre défilante.
@@ -211,7 +214,7 @@ class EditorActivity : Activity(), EditCanvas.Host {
     private fun slider(name: String, get: () -> Float, set: (Float) -> Unit) = slider(name, -100f, 100f, 1f, get, true, set)
 
     private fun slider(name: String, min: Float, max: Float, step: Float, get: () -> Float, commit: Boolean = true, set: (Float) -> Unit) {
-        val head = row()
+        val head = row().apply { setPadding(0, 4.dp, 0, 0) }
         val lbl = text(name, 13f, Color.WHITE)
         val value = text("", 13f, accent)
         head.addView(lbl, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)); head.addView(value)
@@ -236,7 +239,8 @@ class EditorActivity : Activity(), EditCanvas.Host {
             override fun onStartTrackingTouch(s: SeekBar) {}
             override fun onStopTrackingTouch(s: SeekBar) { if (commit) commit() }
         })
-        panel.addView(head); panel.addView(sb)
+        sb.setPadding(8.dp, 0, 8.dp, 0); sb.minimumHeight = 0
+        panel.addView(head); panel.addView(sb, LinearLayout.LayoutParams(MATCH_PARENT, 22.dp))
     }
 
     private fun presetsPanel() {
@@ -273,7 +277,7 @@ class EditorActivity : Activity(), EditCanvas.Host {
     private fun hslPanel() {
         panel.addView(hscroll(row().apply {
             BANDS.forEachIndexed { i, n -> addView(chip(n, i == hslBand) { hslBand = i; showTab(tab) }.apply {
-                if (i != hslBand) background = glass(16, (BAND_COLORS[i] and 0x00FFFFFF) or 0x40000000) }) }
+                if (i != hslBand) setTextColor(BAND_COLORS[i]) }) }
         }))
         val b = hslBand
         slider("Teinte", { params.hsl[3 * b] }) { params.hsl[3 * b] = it }

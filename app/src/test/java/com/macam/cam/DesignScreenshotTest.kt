@@ -66,5 +66,17 @@ class DesignScreenshotTest {
         name = "Ciel"; x0 = .5f; y0 = 0f; x1 = .5f; y1 = .45f; local.exposure = -.6f; local.saturation = 25f } }
     @Test fun editorCurve() = editor("Courbe", "8_courbe.png") { it.curves[0].apply { clear(); add(0f to .04f); add(.25f to .2f); add(.75f to .82f); add(1f to 1f) } }
     @Test fun editorRetouch() = editor("Correcteur", "9_correcteur.png") { }
+    private fun plain(cls: Class<out android.app.Activity>, out: String) {
+        val act = Robolectric.buildActivity(cls).setup().get()
+        val root = act.window.decorView
+        val w = 393 * 3; val h = 852 * 3
+        root.measure(android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(h, android.view.View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, w, h)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); root.draw(Canvas(bmp))
+        File(File("build/design").apply { mkdirs() }, out).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+    @Test fun home() = plain(com.macam.home.HomeActivity::class.java, "0_accueil.png")
+    @Test fun gallery() = plain(com.macam.home.GalleryActivity::class.java, "0_galerie.png")
     @Test fun portrait() = shoot(Tab.PORTRAIT, "scene_city.jpg", "Portrait (traitement du fabricant)", "4_portrait.png")
 }

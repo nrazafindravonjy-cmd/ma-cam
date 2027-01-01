@@ -65,10 +65,10 @@ class StudioActivity : Activity() {
     private fun chip(label: String, on: Boolean, click: () -> Unit) = Button(this).apply {
         text = label; isAllCaps = false; textSize = 13f; stateListAnimator = null
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        background = if (on) glass(18, accent) else glass(18)
-        setTextColor(if (on) accentInk else Color.WHITE)
-        minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0; setPadding(16.dp, 0, 16.dp, 0)
-        layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, 42.dp).apply { setMargins(4.dp, 4.dp, 4.dp, 4.dp) }
+        background = null
+        setTextColor(if (on) accent else 0xB3FFFFFF.toInt())
+        minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0; setPadding(10.dp, 0, 10.dp, 0)
+        layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, 40.dp)
         setOnClickListener { click() }
     }
 
@@ -90,13 +90,12 @@ class StudioActivity : Activity() {
         go = Button(this).apply {
             text = "Traiter la vidéo"; isAllCaps = false; textSize = 16f; stateListAnimator = null
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            background = com.macam.ui.Theme.primary(26.dp.toFloat()); setTextColor(accentInk)
+            background = com.macam.ui.Theme.primary(0f); setTextColor(accentInk)
             setOnClickListener { if (studio == null) run() else studio?.cancelled = true }
         }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20.dp, 20.dp, 20.dp, 20.dp)
-            background = glass(24, 0xFF0F0F11.toInt())
+            setPadding(8.dp, 8.dp, 8.dp, 8.dp)
             addView(title); addView(gyroInfo)
             pickBtn = chip("Choisir une vidéo", false) { pickVideo() }.apply { layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, 40.dp).apply { topMargin = 10.dp } }
             addView(pickBtn)
@@ -121,8 +120,7 @@ class StudioActivity : Activity() {
                 addView(TextView(context).apply { text = "MULTICAM"; textSize = 12f; letterSpacing = 0.2f; setTextColor(accent); setPadding(6.dp, 28.dp, 0, 10.dp) })
                 addView(LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(20.dp, 18.dp, 20.dp, 18.dp)
-                    background = glass(24, 0xFF0F0F11.toInt())
+                    setPadding(8.dp, 4.dp, 8.dp, 4.dp)
                     addView(TextView(context).apply {
                         text = "Plusieurs téléphones, même scène (iPhone compris) : Ma Cam aligne les vidéos sur leur son, " +
                             "puis exporte des copies qui commencent au même instant, à l'image près."
